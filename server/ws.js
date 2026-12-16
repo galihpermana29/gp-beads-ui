@@ -1,5 +1,5 @@
 /**
- * @import { Server } from 'node:http'
+ * @import { IncomingMessage, Server } from 'node:http'
  * @import { RawData, WebSocket } from 'ws'
  * @import { MessageType } from '../app/protocol.js'
  */
@@ -17,8 +17,10 @@ import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
+import { readSpec } from './spec-reader.js';
 import { keyOf, registry } from './subscriptions.js';
 import { validateSubscribeListPayload } from './validators.js';
+import { isAllowedOrigin, isLoopbackAddress } from './ws-origin.js';
 
 const log = debug('ws');
 
@@ -37,6 +39,13 @@ const ISSUE_DETAIL_CACHE = new Map();
 const COMMENTS_CACHE = new Map();
 const DETAIL_CACHE_LIMIT = 500;
 let DETAIL_CACHE_GENERATION = 0;
+
+/**
+ * What is wrong with the installed `bd`, for the client to show.
+ *
+ * @type {Promise<string | null>}
+ */
+let BD_PROBLEM = Promise.resolve(null);
 
 /**
  * Debounced refresh scheduling for active list subscriptions.
@@ -541,7 +550,7 @@ function applyClosedIssuesFilter(spec, items) {
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
- * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, watcher?: { rebind: (opts?: { root_dir?: string }) => void, path: string } }} [options]
+ * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, bd_problem?: Promise<string | null>, watcher?: { rebind: (opts?: { root_dir?: string }) => void, path: string } }} [options]
  * @returns {{ wss: WebSocketServer, broadcast: (type: MessageType, payload?: unknown) => void, scheduleListRefresh: () => void, setWorkspace: (root_dir: string) => { changed: boolean, workspace: { root_dir: string, db_path: string } } }}
  */
 export function attachWsServer(http_server, options = {}) {
@@ -555,6 +564,7 @@ export function attachWsServer(http_server, options = {}) {
     db_path: initial_db.path
   };
   clearDetailCaches();
+  BD_PROBLEM = options.bd_problem || Promise.resolve(null);
 
   if (options.watcher) {
     DB_WATCHER = options.watcher;
@@ -567,7 +577,12 @@ export function attachWsServer(http_server, options = {}) {
     }
   }
 
-  const wss = new WebSocketServer({ server: http_server, path: ws_path });
+  const wss = new WebSocketServer({
+    server: http_server,
+    path: ws_path,
+    verifyClient: (/** @type {{ req: IncomingMessage }} */ { req }) =>
+      isAllowedOrigin(req, isLoopbackAddress(http_server.address()))
+  });
   CURRENT_WSS = wss;
 
   // Heartbeat: track if client answered the last ping
@@ -1474,6 +1489,39 @@ export async function handleMessage(ws, data) {
     return;
   }
 
+  // read-spec: payload { path: string, repos?: string[] }
+  if (req.type === 'read-spec') {
+    const { path: spec_path, repos = [] } = /** @type {any} */ (
+      req.payload || {}
+    );
+    if (
+      typeof spec_path !== 'string' ||
+      !Array.isArray(repos) ||
+      !repos.every((repo) => typeof repo === 'string')
+    ) {
+      ws.send(
+        JSON.stringify(
+          makeError(
+            req,
+            'bad_request',
+            'payload requires { path: string, repos?: string[] }'
+          )
+        )
+      );
+      return;
+    }
+    const root_dir = CURRENT_WORKSPACE?.root_dir || process.cwd();
+    const spec = await readSpec(root_dir, spec_path, repos);
+    ws.send(
+      JSON.stringify(
+        spec
+          ? makeOk(req, spec)
+          : makeError(req, 'not_found', `${spec_path} was not found`)
+      )
+    );
+    return;
+  }
+
   // list-workspaces: returns all available workspaces from the registry
   if (req.type === 'list-workspaces') {
     log('list-workspaces');
@@ -1482,7 +1530,8 @@ export async function handleMessage(ws, data) {
       JSON.stringify(
         makeOk(req, {
           workspaces,
-          current: CURRENT_WORKSPACE
+          current: CURRENT_WORKSPACE,
+          bd_problem: await BD_PROBLEM
         })
       )
     );

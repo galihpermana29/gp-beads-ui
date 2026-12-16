@@ -89,11 +89,10 @@ describe('views/detail edits', () => {
     });
     const view = createDetailView(mount, send, undefined, stores2);
     await view.load('UI-8');
-    // Enter edit mode by clicking the span
-    const titleSpan = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
+    const titleEdit = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Edit title"]')
     );
-    titleSpan.click();
+    titleEdit.click();
     const titleInput = /** @type {HTMLInputElement} */ (
       mount.querySelector('h2 input')
     );
@@ -104,10 +103,8 @@ describe('views/detail edits', () => {
     titleSave.click();
     await Promise.resolve();
     // After save, returns to read mode with updated text
-    const titleSpan2 = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
-    );
-    expect(titleSpan2.textContent).toBe('New Title');
+    const title = /** @type {HTMLElement} */ (mount.querySelector('h2'));
+    expect(title.textContent).toBe('New Title');
   });
 
   test('shows toast on description save error and re-enables', async () => {
@@ -140,8 +137,10 @@ describe('views/detail edits', () => {
     const view = createDetailView(mount, send, undefined, stores3);
     await view.load('UI-9');
     // Enter edit mode
-    const md = /** @type {HTMLDivElement} */ (mount.querySelector('.md'));
-    md.click();
+    const edit = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Edit description"]')
+    );
+    edit.click();
     const ta = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('textarea')
     );
@@ -149,13 +148,16 @@ describe('views/detail edits', () => {
       mount.querySelector('.editable-actions button')
     );
     ta.value = 'New D';
+    ta.dispatchEvent(new Event('input'));
     btn.click();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     // Toast appears
     const toast = /** @type {HTMLElement} */ (
       document.body.querySelector('.toast')
     );
     expect(toast).not.toBeNull();
+    // What was typed is still there
+    expect(mount.querySelector('textarea')?.value).toBe('New D');
     expect((toast.textContent || '').toLowerCase()).toContain(
       'failed to save description'
     );

@@ -1,3 +1,4 @@
+import { checkBdVersion } from '../bd-version.js';
 import { getConfig } from '../config.js';
 import { resolveWorkspaceDatabase } from '../db.js';
 import {
@@ -105,6 +106,11 @@ export async function handleStart(options) {
     process.env.PORT = String(effective_port);
   }
   const { url } = getConfig();
+
+  const bd_problem = await checkBdVersion();
+  if (bd_problem) {
+    console.warn(bd_problem);
+  }
 
   const started = startDaemon({
     is_debug: options?.is_debug,

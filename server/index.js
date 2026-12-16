@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
+import { checkBdVersion } from './bd-version.js';
 import { printServerUrl } from './cli/daemon.js';
 import { getConfig } from './config.js';
 import { resolveWorkspaceDatabase } from './db.js';
@@ -45,12 +46,20 @@ const db_watcher = watchDb(config.root_dir, () => {
   // v2: all updates flow via subscription push envelopes only
 });
 
+const bd_problem = checkBdVersion();
+void bd_problem.then((problem) => {
+  if (problem) {
+    console.error(problem);
+  }
+});
+
 const { scheduleListRefresh } = attachWsServer(server, {
   path: '/ws',
   heartbeat_ms: 30000,
   // Coalesce DB change bursts into one refresh run
   refresh_debounce_ms: 75,
   root_dir: config.root_dir,
+  bd_problem,
   watcher: db_watcher
 });
 

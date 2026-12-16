@@ -3,13 +3,17 @@
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
+import {
+  boardFilterOptions,
+  matchesBoardFilters,
+  normalizeBoardFilters
+} from '../data/board-filters.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
-import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
 import { debug } from '../utils/logging.js';
-import { createPriorityBadge } from '../utils/priority-badge.js';
 import { showToast } from '../utils/toast.js';
-import { createTypeBadge } from '../utils/type-badge.js';
+import { boardCardContent } from './board-card.js';
+import { boardFiltersTemplate } from './board-filters.js';
 
 /**
  * @typedef {{
@@ -18,6 +22,8 @@ import { createTypeBadge } from '../utils/type-badge.js';
  *   status?: Status,
  *   priority?: number,
  *   issue_type?: string,
+ *   labels?: string[],
+ *   parent?: string,
  *   created_at?: number,
  *   updated_at?: number,
  *   closed_at?: number
@@ -110,15 +116,50 @@ export function createBoardView(
     }
   }
 
+  let filters = normalizeBoardFilters(store?.getState().board);
+  /** @type {Map<string, string>} */
+  let epic_titles = new Map();
+
   function template() {
+    // Use the unfiltered closed list, so a parent that was closed long ago
+    // still has a title.
+    const options = boardFilterOptions([
+      ...list_blocked,
+      ...list_ready,
+      ...list_in_progress,
+      ...list_closed_raw
+    ]);
+    epic_titles = new Map(options.epics.map(({ id, title }) => [id, title]));
     return html`
+      ${boardFiltersTemplate(filters, options, onFiltersChange)}
       <div class="panel__body board-root">
-        ${columnTemplate('Blocked', 'blocked-col', list_blocked)}
-        ${columnTemplate('Ready', 'ready-col', list_ready)}
-        ${columnTemplate('In Progress', 'in-progress-col', list_in_progress)}
-        ${columnTemplate('Closed', 'closed-col', list_closed)}
+        ${columnTemplate('Blocked', 'blocked-col', visible(list_blocked))}
+        ${columnTemplate('Ready', 'ready-col', visible(list_ready))}
+        ${columnTemplate(
+          'In Progress',
+          'in-progress-col',
+          visible(list_in_progress)
+        )}
+        ${columnTemplate('Closed', 'closed-col', visible(list_closed))}
       </div>
     `;
+  }
+
+  /**
+   * @param {IssueLite[]} items
+   */
+  function visible(items) {
+    return items.filter((it) => matchesBoardFilters(it, filters));
+  }
+
+  /**
+   * @param {Partial<typeof filters>} patch
+   */
+  function onFiltersChange(patch) {
+    filters = { ...filters, ...patch };
+    log('filters %o', filters);
+    store?.setState({ board: filters });
+    doRender();
   }
 
   /**
@@ -201,11 +242,9 @@ export function createBoardView(
         @dragstart=${(/** @type {DragEvent} */ ev) => onDragStart(ev, it.id)}
         @dragend=${onDragEnd}
       >
-        <div class="board-card__title text-truncate">${title}</div>
-        <div class="board-card__meta">
-          ${createTypeBadge(it.issue_type)} ${createPriorityBadge(it.priority)}
-          ${createIssueIdRenderer(it.id, { class_name: 'mono' })}
-        </div>
+        ${boardCardContent(it, {
+          epic_title: it.parent ? epic_titles.get(it.parent) || it.parent : ''
+        })}
       </article>
     `;
   }

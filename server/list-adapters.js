@@ -225,6 +225,10 @@ export async function fetchListForSubscription(spec, options = {}) {
       });
     }
 
+    if (String(spec.type) === 'blocked-issues') {
+      raw = await addMissingParents(raw, options);
+    }
+
     const items = normalizeIssueList(raw);
     return { ok: true, items };
   } catch (err) {
@@ -238,6 +242,34 @@ export async function fetchListForSubscription(spec, options = {}) {
       }
     };
   }
+}
+
+/**
+ * Add the parent id to issues from `bd blocked`, which leaves it out.
+ * The list is still useful without parents, so a failed lookup is not an error.
+ *
+ * @param {any[]} issues
+ * @param {{ cwd?: string, priority?: 'interactive' | 'background' }} options
+ * @returns {Promise<any[]>}
+ */
+async function addMissingParents(issues, options) {
+  if (issues.length === 0 || issues.some((it) => it.parent)) {
+    return issues;
+  }
+  const ids = issues.map((it) => String(it.id)).join(',');
+  const res = await runBdJson(
+    ['list', '--json', '--tree=false', '--id', ids, '--limit', '0'],
+    { cwd: options.cwd, priority: options.priority }
+  );
+  if (!Array.isArray(res?.stdoutJson)) {
+    log('parent lookup failed for blocked issues: %s', res?.stderr || '');
+    return issues;
+  }
+  const parents = new Map(res.stdoutJson.map((it) => [it.id, it.parent]));
+  return issues.map((it) => {
+    const parent = parents.get(it.id);
+    return parent ? { ...it, parent } : it;
+  });
 }
 
 /**

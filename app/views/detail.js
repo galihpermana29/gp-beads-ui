@@ -1,10 +1,11 @@
 // Issue Detail view implementation (lit-html based)
 import { html, render } from 'lit-html';
 import { parseView } from '../router.js';
+import { AGENT_LABEL, reposOf } from '../utils/issue-labels.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
 import { renderMarkdown } from '../utils/markdown.js';
-import { emojiForPriority } from '../utils/priority-badge.js';
+import { priorityIcon } from '../utils/priority-icon.js';
 import { priority_levels } from '../utils/priority.js';
 import {
   isSettableStatus,
@@ -13,6 +14,8 @@ import {
 } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
 import { createTypeBadge } from '../utils/type-badge.js';
+import { createSpecReader } from './spec-reader.js';
+import { createTextSections } from './text-section.js';
 
 /**
  * Format a date string for display.
@@ -137,14 +140,6 @@ export function createDetailView(
   /** @type {boolean} */
   let edit_title = false;
   /** @type {boolean} */
-  let edit_desc = false;
-  /** @type {boolean} */
-  let edit_design = false;
-  /** @type {boolean} */
-  let edit_notes = false;
-  /** @type {boolean} */
-  let edit_accept = false;
-  /** @type {boolean} */
   let edit_assignee = false;
   /** @type {string} */
   let new_label_text = '';
@@ -158,6 +153,46 @@ export function createDetailView(
   const comments_loaded_counts = new Map();
   /** @type {Map<string, string>} */
   const comments_load_errors = new Map();
+
+  const text_sections = createTextSections({
+    root: mount_element,
+    save: saveText,
+    render: () => doRender()
+  });
+
+  /**
+   * @param {string} issue_id
+   * @param {string} field
+   * @param {string} value
+   */
+  async function saveText(issue_id, field, value) {
+    log('save %s %s', field, issue_id);
+    const updated = await sendFn('edit-text', { id: issue_id, field, value });
+    // The user may have moved on to another issue while this was saving.
+    if (updated && typeof updated === 'object' && current_id === issue_id) {
+      current = /** @type {IssueDetail} */ (updated);
+    }
+  }
+
+  /**
+   * @param {BeforeUnloadEvent} ev
+   */
+  function onBeforeUnload(ev) {
+    if (text_sections.hasUnsaved()) {
+      ev.preventDefault();
+    }
+  }
+  window.addEventListener('beforeunload', onBeforeUnload);
+
+  const spec_reader = createSpecReader({
+    root: mount_element,
+    read: (spec_path) =>
+      sendFn('read-spec', {
+        path: spec_path,
+        repos: reposOf(/** @type {any} */ (current || {}))
+      }),
+    render: () => doRender()
+  });
 
   /** @type {HTMLDialogElement | null} */
   let delete_dialog = null;
@@ -484,21 +519,12 @@ export function createDetailView(
   }
 
   // Handlers
-  const onTitleSpanClick = () => {
+  const onTitleEdit = () => {
     edit_title = true;
     doRender();
-  };
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  const onTitleKeydown = (ev) => {
-    if (ev.key === 'Enter') {
-      edit_title = true;
-      doRender();
-    } else if (ev.key === 'Escape') {
-      edit_title = false;
-      doRender();
-    }
+    /** @type {HTMLInputElement | null} */
+    const input = mount_element.querySelector('h2 input');
+    input?.focus({ preventScroll: true });
   };
   const onTitleSave = async () => {
     if (!current || pending) {
@@ -750,284 +776,6 @@ export function createDetailView(
     }
   };
 
-  const onDescEdit = () => {
-    edit_desc = true;
-    doRender();
-  };
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  const onDescKeydown = (ev) => {
-    if (ev.key === 'Escape') {
-      edit_desc = false;
-      doRender();
-    } else if (ev.key === 'Enter' && ev.ctrlKey) {
-      const btn = /** @type {HTMLButtonElement|null} */ (
-        mount_element.querySelector('#detail-root .editable-actions button')
-      );
-      if (btn) {
-        btn.click();
-      }
-    }
-  };
-  const onDescSave = async () => {
-    if (!current || pending) {
-      return;
-    }
-    const ta = /** @type {HTMLTextAreaElement|null} */ (
-      mount_element.querySelector('#detail-root textarea')
-    );
-    const prev = current.description || '';
-    const next = ta ? ta.value : '';
-    if (next === prev) {
-      edit_desc = false;
-      doRender();
-      return;
-    }
-    pending = true;
-    if (ta) {
-      ta.disabled = true;
-    }
-    try {
-      log('save description %s', String(current?.id || ''));
-      const updated = await sendFn('edit-text', {
-        id: current.id,
-        field: 'description',
-        value: next
-      });
-      if (updated && typeof updated === 'object') {
-        current = /** @type {IssueDetail} */ (updated);
-        edit_desc = false;
-        doRender();
-      }
-    } catch (err) {
-      log('save description failed %s %o', String(current?.id || ''), err);
-      current.description = prev;
-      edit_desc = false;
-      doRender();
-      showToast('Failed to save description', 'error');
-    } finally {
-      pending = false;
-    }
-  };
-  const onDescCancel = () => {
-    edit_desc = false;
-    doRender();
-  };
-
-  // Design inline edit handlers (same UX as Description)
-  const onDesignEdit = () => {
-    edit_design = true;
-    doRender();
-    try {
-      const ta = /** @type {HTMLTextAreaElement|null} */ (
-        mount_element.querySelector('#detail-root .design textarea')
-      );
-      if (ta) {
-        ta.focus();
-      }
-    } catch (err) {
-      log('focus design textarea failed %o', err);
-    }
-  };
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  const onDesignKeydown = (ev) => {
-    if (ev.key === 'Escape') {
-      edit_design = false;
-      doRender();
-    } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
-      const btn = /** @type {HTMLButtonElement|null} */ (
-        mount_element.querySelector(
-          '#detail-root .design .editable-actions button'
-        )
-      );
-      if (btn) {
-        btn.click();
-      }
-    }
-  };
-  const onDesignSave = async () => {
-    if (!current || pending) {
-      return;
-    }
-    const ta = /** @type {HTMLTextAreaElement|null} */ (
-      mount_element.querySelector('#detail-root .design textarea')
-    );
-    const prev = current.design || '';
-    const next = ta ? ta.value : '';
-    if (next === prev) {
-      edit_design = false;
-      doRender();
-      return;
-    }
-    pending = true;
-    if (ta) {
-      ta.disabled = true;
-    }
-    try {
-      log('save design %s', String(current?.id || ''));
-      const updated = await sendFn('edit-text', {
-        id: current.id,
-        field: 'design',
-        value: next
-      });
-      if (updated && typeof updated === 'object') {
-        current = /** @type {IssueDetail} */ (updated);
-        edit_design = false;
-        doRender();
-      }
-    } catch (err) {
-      log('save design failed %s %o', String(current?.id || ''), err);
-      current.design = prev;
-      edit_design = false;
-      doRender();
-      showToast('Failed to save design', 'error');
-    } finally {
-      pending = false;
-    }
-  };
-  const onDesignCancel = () => {
-    edit_design = false;
-    doRender();
-  };
-
-  // Notes inline edit handlers
-  const onNotesEdit = () => {
-    edit_notes = true;
-    doRender();
-  };
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  const onNotesKeydown = (ev) => {
-    if (ev.key === 'Escape') {
-      edit_notes = false;
-      doRender();
-    } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
-      const btn = /** @type {HTMLButtonElement|null} */ (
-        mount_element.querySelector(
-          '#detail-root .notes .editable-actions button'
-        )
-      );
-      if (btn) {
-        btn.click();
-      }
-    }
-  };
-  const onNotesSave = async () => {
-    if (!current || pending) {
-      return;
-    }
-    const ta = /** @type {HTMLTextAreaElement|null} */ (
-      mount_element.querySelector('#detail-root .notes textarea')
-    );
-    const prev = current.notes || '';
-    const next = ta ? ta.value : '';
-    if (next === prev) {
-      edit_notes = false;
-      doRender();
-      return;
-    }
-    pending = true;
-    if (ta) {
-      ta.disabled = true;
-    }
-    try {
-      log('save notes %s', String(current?.id || ''));
-      const updated = await sendFn('edit-text', {
-        id: current.id,
-        field: 'notes',
-        value: next
-      });
-      if (updated && typeof updated === 'object') {
-        current = /** @type {IssueDetail} */ (updated);
-        edit_notes = false;
-        doRender();
-      }
-    } catch (err) {
-      log('save notes failed %s %o', String(current?.id || ''), err);
-      current.notes = prev;
-      edit_notes = false;
-      doRender();
-      showToast('Failed to save notes', 'error');
-    } finally {
-      pending = false;
-    }
-  };
-  const onNotesCancel = () => {
-    edit_notes = false;
-    doRender();
-  };
-
-  const onAcceptEdit = () => {
-    edit_accept = true;
-    doRender();
-  };
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  const onAcceptKeydown = (ev) => {
-    if (ev.key === 'Escape') {
-      edit_accept = false;
-      doRender();
-    } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
-      const btn = /** @type {HTMLButtonElement|null} */ (
-        mount_element.querySelector(
-          '#detail-root .acceptance .editable-actions button'
-        )
-      );
-      if (btn) {
-        btn.click();
-      }
-    }
-  };
-  const onAcceptSave = async () => {
-    if (!current || pending) {
-      return;
-    }
-    const ta = /** @type {HTMLTextAreaElement|null} */ (
-      mount_element.querySelector('#detail-root .acceptance textarea')
-    );
-    const prev = current.acceptance || '';
-    const next = ta ? ta.value : '';
-    if (next === prev) {
-      edit_accept = false;
-      doRender();
-      return;
-    }
-    pending = true;
-    if (ta) {
-      ta.disabled = true;
-    }
-    try {
-      log('save acceptance %s', String(current?.id || ''));
-      const updated = await sendFn('edit-text', {
-        id: current.id,
-        field: 'acceptance',
-        value: next
-      });
-      if (updated && typeof updated === 'object') {
-        current = /** @type {IssueDetail} */ (updated);
-        edit_accept = false;
-        doRender();
-      }
-    } catch (err) {
-      log('save acceptance failed %s %o', String(current?.id || ''), err);
-      current.acceptance = prev;
-      edit_accept = false;
-      doRender();
-      showToast('Failed to save acceptance', 'error');
-    } finally {
-      pending = false;
-    }
-  };
-  const onAcceptCancel = () => {
-    edit_accept = false;
-    doRender();
-  };
-
   // Comment input handlers
   /**
    * @param {Event} ev
@@ -1101,11 +849,21 @@ export function createDetailView(
                 const did = dep.id;
                 const href = issueHref(did);
                 return html`<li
+                  class=${dep.status === 'closed' ? 'is-closed' : ''}
                   data-href=${href}
-                  @click=${() => navigateFn(href)}
+                  @click=${(/** @type {MouseEvent} */ ev) => {
+                    if (ev.metaKey || ev.ctrlKey) {
+                      return;
+                    }
+                    ev.preventDefault();
+                    navigateFn(href);
+                  }}
                 >
                   ${createTypeBadge(dep.issue_type || '')}
-                  <span class="text-truncate">${dep.title || ''}</span>
+                  <a class="dep-link" href=${href} title=${dep.title || did}
+                    ><span class="dep-link__id">${did}</span> ${dep.title ||
+                    ''}</a
+                  >
                   <button
                     aria-label=${`Remove dependency ${did}`}
                     @click=${makeDepRemoveClick(did, title)}
@@ -1116,7 +874,20 @@ export function createDetailView(
               })}
         </ul>
         <div class="props-card__footer">
-          <input type="text" placeholder="Issue ID" data-testid=${test_id} />
+          <input
+            type="text"
+            placeholder="Add issue ID"
+            aria-label=${`Add to ${title.toLowerCase()}`}
+            data-testid=${test_id}
+            @keydown=${(/** @type {KeyboardEvent} */ ev) => {
+              if (ev.key === 'Enter') {
+                const input = /** @type {HTMLElement} */ (ev.currentTarget);
+                /** @type {HTMLButtonElement} */ (
+                  input.nextElementSibling
+                ).click();
+              }
+            }}
+          />
           <button @click=${makeDepAddClick(items, title)}>Add</button>
         </div>
       </div>
@@ -1132,7 +903,7 @@ export function createDetailView(
           <h2>
             <input
               type="text"
-              aria-label="Edit title"
+              aria-label="Title"
               .value=${issue.title || ''}
               @keydown=${onTitleInputKeydown}
             />
@@ -1141,17 +912,15 @@ export function createDetailView(
           </h2>
         </div>`
       : html`<div class="detail-title">
-          <h2>
-            <span
-              class="editable"
-              tabindex="0"
-              role="button"
-              aria-label="Edit title"
-              @click=${onTitleSpanClick}
-              @keydown=${onTitleKeydown}
-              >${issue.title || ''}</span
-            >
-          </h2>
+          <h2>${issue.title || ''}</h2>
+          <button
+            type="button"
+            class="text-section__edit"
+            aria-label="Edit title"
+            @click=${onTitleEdit}
+          >
+            Edit
+          </button>
         </div>`;
 
     const status_select = html`<select
@@ -1193,129 +962,16 @@ export function createDetailView(
         return priority_levels.map(
           (p, i) =>
             html`<option value=${String(i)} ?selected=${cur === String(i)}>
-              ${emojiForPriority(i)} ${p}
+              ${p}
             </option>`
         );
       })()}
     </select>`;
 
-    const desc_block = edit_desc
-      ? html`<div class="description">
-          <textarea
-            @keydown=${onDescKeydown}
-            .value=${issue.description || ''}
-            rows="8"
-            style="width:100%"
-          ></textarea>
-          <div class="editable-actions">
-            <button @click=${onDescSave}>Save</button>
-            <button @click=${onDescCancel}>Cancel</button>
-          </div>
-        </div>`
-      : html`<div
-          class="md editable"
-          tabindex="0"
-          role="button"
-          aria-label="Edit description"
-          @click=${onDescEdit}
-          @keydown=${onDescEditableKeydown}
-        >
-          ${(() => {
-            const text = issue.description || '';
-            if (text.trim() === '') {
-              return html`<div class="muted">Description</div>`;
-            }
-            return renderMarkdown(text);
-          })()}
-        </div>`;
-
-    // Normalize acceptance text: prefer issue.acceptance, fallback to acceptance_criteria from bd
-    const acceptance_text = (() => {
-      /** @type {any} */
-      const any_issue = issue;
-      const raw = String(
-        issue.acceptance || any_issue.acceptance_criteria || ''
-      );
-      return raw;
-    })();
-
-    const accept_block = edit_accept
-      ? html`<div class="acceptance">
-          ${acceptance_text.trim().length > 0
-            ? html`<div class="props-card__title">Acceptance Criteria</div>`
-            : ''}
-          <textarea
-            @keydown=${onAcceptKeydown}
-            .value=${acceptance_text}
-            rows="6"
-            style="width:100%"
-          ></textarea>
-          <div class="editable-actions">
-            <button @click=${onAcceptSave}>Save</button>
-            <button @click=${onAcceptCancel}>Cancel</button>
-          </div>
-        </div>`
-      : html`<div class="acceptance">
-          ${(() => {
-            const text = acceptance_text;
-            const has = text.trim().length > 0;
-            return html`${has
-                ? html`<div class="props-card__title">Acceptance Criteria</div>`
-                : ''}
-              <div
-                class="md editable"
-                tabindex="0"
-                role="button"
-                aria-label="Edit acceptance criteria"
-                @click=${onAcceptEdit}
-                @keydown=${onAcceptEditableKeydown}
-              >
-                ${has
-                  ? renderMarkdown(text)
-                  : html`<div class="muted">Add acceptance criteria…</div>`}
-              </div>`;
-          })()}
-        </div>`;
-
-    // Notes: editable in-place similar to Description
-    const notes_text = String(issue.notes || '');
-    const notes_block = edit_notes
-      ? html`<div class="notes">
-          ${notes_text.trim().length > 0
-            ? html`<div class="props-card__title">Notes</div>`
-            : ''}
-          <textarea
-            @keydown=${onNotesKeydown}
-            .value=${notes_text}
-            rows="6"
-            style="width:100%"
-          ></textarea>
-          <div class="editable-actions">
-            <button @click=${onNotesSave}>Save</button>
-            <button @click=${onNotesCancel}>Cancel</button>
-          </div>
-        </div>`
-      : html`<div class="notes">
-          ${(() => {
-            const text = notes_text;
-            const has = text.trim().length > 0;
-            return html`${has
-                ? html`<div class="props-card__title">Notes</div>`
-                : ''}
-              <div
-                class="md editable"
-                tabindex="0"
-                role="button"
-                aria-label="Edit notes"
-                @click=${onNotesEdit}
-                @keydown=${onNotesEditableKeydown}
-              >
-                ${has
-                  ? renderMarkdown(text)
-                  : html`<div class="muted">Add notes…</div>`}
-              </div>`;
-          })()}
-        </div>`;
+    // bd names this field `acceptance_criteria`.
+    const acceptance_text = String(
+      issue.acceptance || /** @type {any} */ (issue).acceptance_criteria || ''
+    );
 
     // Labels section
     const labels = Array.isArray(issue.labels) ? issue.labels : [];
@@ -1327,14 +983,15 @@ export function createDetailView(
         ${labels.map(
           (l) =>
             html`<li>
-              <span class="badge" title=${l}
+              <span
+                class=${`badge ${l === AGENT_LABEL ? 'is-agent' : ''}`}
+                title=${l}
                 >${l}
                 <button
                   class="icon-button"
                   title="Remove label"
                   aria-label=${'Remove label ' + l}
                   @click=${() => onRemoveLabel(l)}
-                  style="margin-left:6px"
                 >
                   ×
                 </button></span
@@ -1345,7 +1002,8 @@ export function createDetailView(
       <div class="props-card__footer">
         <input
           type="text"
-          placeholder="Label"
+          placeholder="Add label"
+          aria-label="Add label"
           size="12"
           .value=${new_label_text}
           @input=${onLabelInput}
@@ -1360,10 +1018,8 @@ export function createDetailView(
     // Date only — the close reason is shown in the Properties card, not
     // duplicated here.
     const closed_display = formatDateValue(issue.closed_at);
-    const dates_block = html`<div class="props-card dates">
-      <div class="props-card__header">
-        <div class="props-card__title">Dates</div>
-      </div>
+    const dates_block = html`<details class="props-card dates">
+      <summary class="props-card__title">Dates</summary>
       <div class="prop">
         <div class="label">Created</div>
         <div class="value">${formatDateValue(issue.created_at)}</div>
@@ -1390,47 +1046,7 @@ export function createDetailView(
             <div class="value">${formatDateValue(issue.defer_until)}</div>
           </div>`
         : ''}
-    </div>`;
-
-    // Design section block
-    const design_text = String(issue.design || '');
-    const design_block = edit_design
-      ? html`<div class="design">
-          ${design_text.trim().length > 0
-            ? html`<div class="props-card__title">Design</div>`
-            : ''}
-          <textarea
-            @keydown=${onDesignKeydown}
-            .value=${design_text}
-            rows="6"
-            style="width:100%"
-          ></textarea>
-          <div class="editable-actions">
-            <button @click=${onDesignSave}>Save</button>
-            <button @click=${onDesignCancel}>Cancel</button>
-          </div>
-        </div>`
-      : html`<div class="design">
-          ${(() => {
-            const text = design_text;
-            const has = text.trim().length > 0;
-            return html`${has
-                ? html`<div class="props-card__title">Design</div>`
-                : ''}
-              <div
-                class="md editable"
-                tabindex="0"
-                role="button"
-                aria-label="Edit design"
-                @click=${onDesignEdit}
-                @keydown=${onDesignEditableKeydown}
-              >
-                ${has
-                  ? renderMarkdown(text)
-                  : html`<div class="muted">Add design…</div>`}
-              </div>`;
-          })()}
-        </div>`;
+    </details>`;
 
     // Comments section
     const comments = Array.isArray(/** @type {any} */ (issue).comments)
@@ -1459,14 +1075,17 @@ export function createDetailView(
                       >${formatCommentDate(c.created_at)}</span
                     >
                   </div>
-                  <div class="comment-text">${c.text}</div>
+                  <div class="comment-text md">
+                    ${renderMarkdown(c.text || '', { breaks: true })}
+                  </div>
                 </div>
               `
             )}
       <div class="comment-input">
         <textarea
-          placeholder="Add a comment... (Ctrl+Enter to submit)"
-          rows="3"
+          aria-label="Add a comment"
+          placeholder="Add a comment"
+          rows="2"
           .value=${comment_text}
           @input=${onCommentInput}
           @keydown=${onCommentKeydown}
@@ -1476,7 +1095,7 @@ export function createDetailView(
           @click=${onCommentSubmit}
           ?disabled=${comment_pending || !comment_text.trim()}
         >
-          ${comment_pending ? 'Adding...' : 'Add Comment'}
+          ${comment_pending ? 'Adding…' : 'Comment'}
         </button>
       </div>
     </div>`;
@@ -1485,8 +1104,41 @@ export function createDetailView(
       <div class="panel__body" id="detail-root">
         <div class="detail-layout">
           <div class="detail-main">
-            ${title_zone} ${desc_block} ${design_block} ${notes_block}
-            ${accept_block} ${comments_block}
+            ${title_zone}
+            ${text_sections.template(
+              issue.id,
+              {
+                field: 'description',
+                title: 'Description',
+                class_name: 'description'
+              },
+              String(issue.description || '')
+            )}
+            ${text_sections.template(
+              issue.id,
+              {
+                field: 'design',
+                title: 'Design',
+                class_name: 'design',
+                spec_links: true
+              },
+              String(issue.design || '')
+            )}
+            ${text_sections.template(
+              issue.id,
+              { field: 'notes', title: 'Notes', class_name: 'notes' },
+              String(issue.notes || '')
+            )}
+            ${text_sections.template(
+              issue.id,
+              {
+                field: 'acceptance',
+                title: 'Acceptance Criteria',
+                class_name: 'acceptance'
+              },
+              acceptance_text
+            )}
+            ${comments_block}
           </div>
           <div class="detail-side">
             <div class="props-card">
@@ -1514,15 +1166,17 @@ export function createDetailView(
                 </div>
                 ${
                   issue.close_reason
-                    ? html`<div class="prop">
-                        <div class="label">Close Reason</div>
+                    ? html`<details class="prop close-reason">
+                        <summary class="label">Close Reason</summary>
                         <div class="value">${issue.close_reason}</div>
-                      </div>`
+                      </details>`
                     : ''
                 }
                 <div class="prop">
                   <div class="label">Priority</div>
-                  <div class="value">${priority_select}</div>
+                  <div class="value">
+                    ${priorityIcon(issue.priority)}${priority_select}
+                  </div>
                 </div>
                 <div class="prop assignee">
                   <div class="label">Assignee</div>
@@ -1600,7 +1254,12 @@ export function createDetailView(
       renderPlaceholder(current_id ? 'Loading…' : 'No issue selected');
       return;
     }
-    render(detailTemplate(current), mount_element);
+    render(
+      spec_reader.isOpen()
+        ? spec_reader.template(current.id)
+        : detailTemplate(current),
+      mount_element
+    );
   }
 
   /**
@@ -1715,47 +1374,13 @@ export function createDetailView(
    */
   function onTitleInputKeydown(ev) {
     if (ev.key === 'Escape') {
+      // Do not let the panel close as well.
+      ev.preventDefault();
       edit_title = false;
       doRender();
     } else if (ev.key === 'Enter') {
       ev.preventDefault();
       onTitleSave();
-    }
-  }
-
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  function onDescEditableKeydown(ev) {
-    if (ev.key === 'Enter') {
-      onDescEdit();
-    }
-  }
-
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  function onAcceptEditableKeydown(ev) {
-    if (ev.key === 'Enter') {
-      onAcceptEdit();
-    }
-  }
-
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  function onNotesEditableKeydown(ev) {
-    if (ev.key === 'Enter') {
-      onNotesEdit();
-    }
-  }
-
-  /**
-   * @param {KeyboardEvent} ev
-   */
-  function onDesignEditableKeydown(ev) {
-    if (ev.key === 'Enter') {
-      onDesignEdit();
     }
   }
 
@@ -1766,6 +1391,9 @@ export function createDetailView(
         return;
       }
       current_id = String(id);
+      text_sections.dropUnchanged();
+      spec_reader.reset();
+      edit_title = false;
       // Try from store first; show placeholder while waiting for snapshot
       current = null;
       refreshFromStore();
@@ -1782,12 +1410,16 @@ export function createDetailView(
       void ensureCommentsLoaded(current_id);
     },
     clear() {
+      text_sections.dropUnchanged();
+      spec_reader.reset();
       current_id = null;
       current = null;
       comments_load_errors.clear();
       renderPlaceholder('Select an issue to view details');
     },
     destroy() {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      spec_reader.destroy();
       mount_element.replaceChildren();
       if (unsubscribe_issue_stores) {
         unsubscribe_issue_stores();

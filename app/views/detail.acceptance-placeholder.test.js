@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createDetailView } from './detail.js';
 
 describe('views/detail acceptance placeholder', () => {
@@ -51,20 +51,27 @@ describe('views/detail acceptance placeholder', () => {
     expect(ph && (ph.textContent || '')).toContain('Add acceptance criteria');
 
     // Click to enter edit mode
-    const editable = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.acceptance .editable')
+    const add_button = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('.acceptance button')
     );
-    editable.click();
+    add_button.click();
     const ta = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('.acceptance textarea')
     );
     expect(ta).toBeTruthy();
     ta.value = 'Step 1';
+    ta.dispatchEvent(new Event('input'));
 
     // Save via Cmd/Ctrl+Enter
-    const key = new KeyboardEvent('keydown', { key: 'Enter', metaKey: true });
+    const key = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      metaKey: true,
+      bubbles: true
+    });
     ta.dispatchEvent(key);
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.acceptance textarea')).toBeNull()
+    );
 
     // Back to read mode, content rendered
     const md = /** @type {HTMLDivElement} */ (

@@ -1,6 +1,6 @@
 import { html, render } from 'lit-html';
 import { describe, expect, test } from 'vitest';
-import { renderMarkdown } from './markdown.js';
+import { joinWrappedLines, renderMarkdown } from './markdown.js';
 
 describe('utils/markdown', () => {
   test('renders empty input', () => {
@@ -110,5 +110,46 @@ describe('utils/markdown', () => {
     );
     // DOMPurify removes/neutralizes javascript: links
     expect(hrefs.some((h) => h.startsWith('javascript:'))).toBe(false);
+  });
+
+  test('keeps typed line breaks when asked to', () => {
+    const host = document.createElement('div');
+
+    render(
+      html`<div>${renderMarkdown('one\ntwo', { breaks: true })}</div>`,
+      host
+    );
+
+    expect(host.querySelectorAll('br').length).toBe(1);
+  });
+
+  test('joins lines that an editor wrapped', () => {
+    const wrapped = [
+      'Shoppers lose their cart when they switch from phone to laptop. The cart only',
+      'lives in the browser, so signing in on a second device shows an empty page and',
+      'the shopper has to start over.',
+      '',
+      '- first item',
+      '- second item'
+    ].join('\n');
+
+    expect(joinWrappedLines(wrapped)).toBe(
+      [
+        'Shoppers lose their cart when they switch from phone to laptop. The cart only lives in the browser, so signing in on a second device shows an empty page and the shopper has to start over.',
+        '',
+        '- first item',
+        '- second item'
+      ].join('\n')
+    );
+  });
+
+  test('does not join short lines or code', () => {
+    const notes =
+      'Files: app/data/board-filters.js, app/views/board-filters.js, x\nRisk: low\nOwner: me';
+    expect(joinWrappedLines(notes)).toBe(notes);
+
+    const line = 'const some_long_name = another_long_name + yet_another_name;';
+    const code = ['```', line, line, line, '```'].join('\n');
+    expect(joinWrappedLines(code)).toBe(code);
   });
 });
