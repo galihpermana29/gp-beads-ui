@@ -213,4 +213,37 @@ describe('list adapters for subscription types', () => {
       expect(res.error.message).toMatch(/Unknown subscription type/);
     }
   });
+
+  test('adds the parent that bd blocked leaves out', async () => {
+    const mock = /** @type {import('vitest').Mock} */ (runBdJson);
+    const dates = { updated_at: '2026-01-01T00:00:00Z' };
+    mock.mockResolvedValueOnce({
+      code: 0,
+      stdoutJson: [
+        { id: 'A-1.1', ...dates },
+        { id: 'B-1', ...dates }
+      ]
+    });
+    mock.mockResolvedValueOnce({
+      code: 0,
+      stdoutJson: [{ id: 'A-1.1', parent: 'A-1' }, { id: 'B-1' }]
+    });
+
+    const res = await fetchListForSubscription({ type: 'blocked-issues' });
+
+    expect(res.ok && res.items.map((it) => it.parent)).toEqual([
+      'A-1',
+      undefined
+    ]);
+  });
+
+  test('keeps blocked issues when the parent lookup fails', async () => {
+    const mock = /** @type {import('vitest').Mock} */ (runBdJson);
+    mock.mockResolvedValueOnce({ code: 0, stdoutJson: [{ id: 'A-1.1' }] });
+    mock.mockResolvedValueOnce({ code: 1, stderr: 'boom' });
+
+    const res = await fetchListForSubscription({ type: 'blocked-issues' });
+
+    expect(res.ok && res.items.map((it) => it.id)).toEqual(['A-1.1']);
+  });
 });

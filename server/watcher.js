@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveWorkspaceDatabase } from './db.js';
+import { findDoltManifest, watchDoltManifest } from './dolt-watcher.js';
 import { debug } from './logging.js';
 
 /**
@@ -9,7 +10,8 @@ import { debug } from './logging.js';
  *
  * For SQLite workspaces this watches the DB file's parent directory and filters
  * by file name. For non-SQLite backends (for example Dolt), this watches the
- * workspace `.beads` directory.
+ * workspace `.beads` directory. Embedded-Dolt workspaces are watched through
+ * their manifest, see `dolt-watcher.js`.
  *
  * @param {string} root_dir - Project root directory (starting point for resolution).
  * @param {() => void} onChange - Called when changes are detected.
@@ -23,7 +25,7 @@ export function watchDb(root_dir, onChange, options = {}) {
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
-  /** @type {fs.FSWatcher | undefined} */
+  /** @type {{ close: () => void } | undefined} */
   let watcher;
   let cooldown_until = 0;
   let current_path = '';
@@ -69,6 +71,14 @@ export function watchDb(root_dir, onChange, options = {}) {
 
     // (Re)create watcher
     try {
+      const manifest_path = current_file ? null : findDoltManifest(current_dir);
+      if (manifest_path) {
+        watcher = watchDoltManifest(manifest_path, onChange, {
+          debounce_ms,
+          cooldown_ms
+        });
+        return;
+      }
       watcher = fs.watch(
         current_dir,
         { persistent: true },

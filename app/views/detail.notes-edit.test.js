@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createDetailView } from './detail.js';
 
 describe('views/detail notes edit', () => {
@@ -51,22 +51,29 @@ describe('views/detail notes edit', () => {
       'Add notes'
     );
 
-    // Enter edit mode by clicking editable block
-    const editable = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.notes .editable')
+    // Enter edit mode through the button
+    const add_button = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('.notes button')
     );
-    editable.click();
+    add_button.click();
 
     const ta = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('.notes textarea')
     );
     expect(ta).toBeTruthy();
     ta.value = 'New notes text';
+    ta.dispatchEvent(new Event('input'));
 
     // Save via Ctrl+Enter
-    const key = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true });
+    const key = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true
+    });
     ta.dispatchEvent(key);
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.notes textarea')).toBeNull()
+    );
 
     // Back to read mode with markdown rendering
     const md = /** @type {HTMLDivElement} */ (

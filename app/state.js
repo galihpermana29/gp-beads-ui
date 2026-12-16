@@ -1,11 +1,13 @@
 /**
  * Minimal app state store with subscription.
  */
+import { normalizeBoardFilters } from './data/board-filters.js';
 import { debug } from './utils/logging.js';
 import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 
 /**
  * @import { StatusFilter } from './utils/status.js'
+ * @import { BoardFilters } from './data/board-filters.js'
  */
 
 /**
@@ -25,7 +27,7 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
- * @typedef {{ closed_filter: ClosedFilter }} BoardState
+ * @typedef {{ closed_filter: ClosedFilter } & BoardFilters} BoardState
  */
 
 /**
@@ -65,6 +67,7 @@ export function createStore(initial = {}) {
         typeof initial.filters?.type === 'string' ? initial.filters?.type : ''
     },
     board: {
+      ...normalizeBoardFilters(initial.board),
       closed_filter:
         initial.board?.closed_filter === '3' ||
         initial.board?.closed_filter === '7' ||
@@ -136,6 +139,9 @@ export function createStore(initial = {}) {
         next.filters.search === state.filters.search &&
         next.filters.type === state.filters.type &&
         next.board.closed_filter === state.board.closed_filter &&
+        next.board.repo === state.board.repo &&
+        next.board.epic === state.board.epic &&
+        next.board.agent === state.board.agent &&
         !workspace_changed
       ) {
         return;

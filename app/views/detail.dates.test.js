@@ -98,7 +98,7 @@ describe('views/detail Dates card', () => {
       title: 'D',
       status: 'open',
       priority: 2,
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z')
     });
     const card = datesCard(mount);
@@ -118,7 +118,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-201',
       title: 'D',
       status: 'in_progress',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z'),
       started_at: '2026-03-27T20:00:00Z'
     });
@@ -129,7 +129,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-202',
       title: 'D',
       status: 'open',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z')
     });
     const card2 = /** @type {Element} */ (datesCard(withoutStart));
@@ -141,7 +141,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-203',
       title: 'D',
       status: 'closed',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z'),
       closed_at: Date.parse('2026-03-28T10:00:00Z'),
       close_reason: 'Done'
@@ -157,7 +157,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-204',
       title: 'D',
       status: 'open',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z')
     });
     const card2 = /** @type {Element} */ (datesCard(open));
@@ -169,7 +169,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-205',
       title: 'D',
       status: 'closed',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z'),
       closed_at: Date.parse('2026-03-28T10:00:00Z'),
       close_reason: null
@@ -185,7 +185,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-206',
       title: 'D',
       status: 'open',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z'),
       defer_until: '2026-04-01T12:00:00Z'
     });
@@ -196,7 +196,7 @@ describe('views/detail Dates card', () => {
       id: 'UI-207',
       title: 'D',
       status: 'open',
-      created_at: Date.parse('2026-03-27T18:11:00Z'),
+      created_at: Date.parse('2026-03-27T12:00:00Z'),
       updated_at: Date.parse('2026-03-28T09:00:00Z')
     });
     const card2 = /** @type {Element} */ (datesCard(notDeferred));

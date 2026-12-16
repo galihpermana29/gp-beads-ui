@@ -41,10 +41,8 @@ describe('views/detail', () => {
     await view.load('UI-29');
 
     // ID is no longer rendered within detail view; the dialog title shows it
-    const titleSpan = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
-    );
-    expect(titleSpan.textContent).toBe('Issue detail view');
+    const title = /** @type {HTMLElement} */ (mount.querySelector('h2'));
+    expect(title.textContent).toBe('Issue detail view');
     // status select + priority select exist
     const selects = mount.querySelectorAll('select');
     expect(selects.length).toBeGreaterThanOrEqual(2);
@@ -145,11 +143,11 @@ describe('views/detail', () => {
 
     await view.load('UI-29');
 
-    // Title: click to edit -> input appears, Esc cancels
-    const titleSpan = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
+    // Title: Edit button -> input appears, Esc cancels
+    const titleEdit = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Edit title"]')
     );
-    titleSpan.click();
+    titleEdit.click();
     let titleInput = /** @type {HTMLInputElement} */ (
       mount.querySelector('h2 input')
     );
@@ -160,23 +158,30 @@ describe('views/detail', () => {
       /** @type {HTMLInputElement|null} */ (mount.querySelector('h2 input'))
     ).toBeNull();
 
-    // Description: click to edit -> textarea appears, Ctrl+Enter saves
+    // Description: a click on the text does nothing, the Edit button opens the
+    // textarea, Ctrl+Enter saves
     const md = /** @type {HTMLDivElement} */ (mount.querySelector('.md'));
     md.click();
+    expect(mount.querySelector('.description textarea')).toBeNull();
+    const descEdit = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Edit description"]')
+    );
+    descEdit.click();
     const area = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('textarea')
     );
     area.value = 'Changed';
-    const key = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true });
+    area.dispatchEvent(new Event('input'));
+    const key = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true
+    });
     area.dispatchEvent(key);
-    // After save, returns to read mode (allow microtask flush)
-    await Promise.resolve();
     // Only the comment input textarea should remain, no description textarea
-    expect(
-      /** @type {HTMLTextAreaElement|null} */ (
-        mount.querySelector('.description textarea')
-      )
-    ).toBeNull();
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.description textarea')).toBeNull()
+    );
   });
 
   test('shows placeholder when not found or bad payload', async () => {

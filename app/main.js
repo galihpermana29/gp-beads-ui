@@ -1,8 +1,10 @@
 /**
  * @import { MessageType } from './protocol.js'
+ * @import { BoardState } from './state.js'
  * @import { StatusFilter } from './utils/status.js'
  */
 import { html, render } from 'lit-html';
+import { normalizeBoardFilters } from './data/board-filters.js';
 import { createListSelectors } from './data/list-selectors.js';
 import { createDataLayer } from './data/providers.js';
 import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
@@ -217,6 +219,7 @@ export function bootstrap(root_element) {
       last_issues_spec_key = null;
       // Re-establish subscriptions for current view
       ensureTabSubscriptions(store.getState());
+      reloadIssue();
     }
 
     /**
@@ -272,6 +275,8 @@ export function bootstrap(root_element) {
       return parts.length > 0 ? parts[parts.length - 1] : 'Unknown';
     }
 
+    let is_bd_problem_shown = false;
+
     /**
      * Load available workspaces from server and update state.
      */
@@ -279,6 +284,10 @@ export function bootstrap(root_element) {
       try {
         const result = await client.send('list-workspaces', {});
         log('workspaces loaded: %o', result);
+        if (result?.bd_problem && !is_bd_problem_shown) {
+          is_bd_problem_shown = true;
+          showToast(result.bd_problem, 'error', 15000);
+        }
         if (result && Array.isArray(result.workspaces)) {
           const available = result.workspaces.map((/** @type {any} */ ws) => ({
             path: ws.path,
@@ -402,8 +411,11 @@ export function bootstrap(root_element) {
       log('view parse error: %o', err);
     }
     // Load board preferences
-    /** @type {{ closed_filter: 'today'|'3'|'7' }} */
-    let persistedBoard = { closed_filter: 'today' };
+    /** @type {BoardState} */
+    let persistedBoard = {
+      closed_filter: 'today',
+      ...normalizeBoardFilters(null)
+    };
     try {
       const raw_board = window.localStorage.getItem('beads-ui.board');
       if (raw_board) {
@@ -413,6 +425,7 @@ export function bootstrap(root_element) {
           if (cf === 'today' || cf === '3' || cf === '7') {
             persistedBoard.closed_filter = cf;
           }
+          Object.assign(persistedBoard, normalizeBoardFilters(obj));
         }
       }
     } catch (err) {
@@ -429,9 +442,7 @@ export function bootstrap(root_element) {
       search: persisted_filters.search,
       type: persisted_filters.type
     });
-    let persisted_board_json = JSON.stringify({
-      closed_filter: persistedBoard.closed_filter
-    });
+    let persisted_board_json = JSON.stringify(store.getState().board);
     let persisted_view_value = last_view;
     const router = createHashRouter(store);
     router.start();
@@ -524,9 +535,7 @@ export function bootstrap(root_element) {
     });
     // Persist board preferences
     store.subscribe((s) => {
-      const next_json = JSON.stringify({
-        closed_filter: s.board.closed_filter
-      });
+      const next_json = JSON.stringify(s.board);
       if (next_json !== persisted_board_json) {
         window.localStorage.setItem('beads-ui.board', next_json);
         persisted_board_json = next_json;
@@ -549,21 +558,25 @@ export function bootstrap(root_element) {
     });
 
     /**
-     * Load comments outside the global activity indicator so a slow comments
-     * request does not keep the entire application in a loading state.
+     * Send for the detail view. Failures are thrown, so the view can keep what
+     * was typed and say what went wrong. Comments and specs load outside the
+     * global activity indicator, so a slow one does not keep the entire
+     * application in a loading state.
      *
      * @param {string} type
      * @param {unknown} payload
      */
     const detail_transport = async (type, payload) => {
-      if (type === 'get-comments') {
-        return client.send(/** @type {MessageType} */ (type), payload);
-      }
-      return transport(type, payload);
+      const send =
+        type === 'get-comments' || type === 'read-spec'
+          ? client.send
+          : tracked_send;
+      return send(/** @type {MessageType} */ (type), payload);
     };
 
     /** @type {ReturnType<typeof createDetailView> | null} */
     let detail = null;
+    const detail_mount_el = detail_mount;
     // Mount details into the dialog body only
     detail = createDetailView(
       dialog.getMount(),
@@ -581,79 +594,81 @@ export function bootstrap(root_element) {
       sub_issue_stores
     );
 
-    // If router already set a selected id (deep-link), open dialog now
-    const initial_id = store.getState().selected_id;
-    if (initial_id) {
-      detail_mount.hidden = false;
-      dialog.open(initial_id);
-      if (detail) {
-        void detail.load(initial_id);
+    /** @type {string | null} */
+    let shown_id = null;
+    /** @type {(() => Promise<void>) | null} */
+    let unsub_detail = null;
+    /** @type {string | null} */
+    let subscribed_id = null;
+
+    function stopDetailSubscription() {
+      if (unsub_detail) {
+        void unsub_detail().catch(() => {});
+        unsub_detail = null;
+        subscribed_id = null;
       }
-      // Ensure detail subscription is active on initial deep-link
-      const client_id = `detail:${initial_id}`;
-      const spec = { type: 'issue-detail', params: { id: initial_id } };
-      // Register store first to avoid dropping the initial snapshot
+    }
+
+    /**
+     * Show the selected issue in the panel, or close the panel.
+     *
+     * The view behind the panel stays usable, so state also changes while an
+     * issue is open. Only another selection may reload it.
+     *
+     * @param {string | null} id
+     */
+    function showIssue(id) {
+      if (id === shown_id) {
+        return;
+      }
+      shown_id = id;
+      if (!id) {
+        dialog.close();
+        detail?.clear();
+        detail_mount_el.hidden = true;
+        stopDetailSubscription();
+        return;
+      }
+      detail_mount_el.hidden = false;
+      dialog.open(id);
+      void detail?.load(id);
+      const client_id = `detail:${id}`;
+      const spec = { type: 'issue-detail', params: { id } };
+      // Register the store first to avoid dropping the initial snapshot
       try {
         sub_issue_stores.register(client_id, spec);
       } catch (err) {
         log('register detail store failed: %o', err);
       }
-      void subscriptions.subscribeList(client_id, spec).catch((err) => {
-        log('detail subscribe failed: %o', err);
-        showFatalFromError(err, 'issue details');
-      });
+      void subscriptions
+        .subscribeList(client_id, spec)
+        .then((unsub) => {
+          if (shown_id !== id) {
+            // Another issue was opened before this one arrived.
+            void unsub().catch(() => {});
+            return;
+          }
+          if (subscribed_id !== id) {
+            stopDetailSubscription();
+          }
+          subscribed_id = id;
+          unsub_detail = unsub;
+        })
+        .catch((err) => {
+          log('detail subscribe failed: %o', err);
+          showFatalFromError(err, 'issue details');
+        });
     }
 
-    // Open/close dialog based on selected_id (always dialog; no page variant)
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_detail = null;
-    store.subscribe((s) => {
-      const id = s.selected_id;
-      if (id) {
-        detail_mount.hidden = false;
-        dialog.open(id);
-        if (detail) {
-          void detail.load(id);
-        }
-        // Wire per-issue subscription for detail
-        const client_id = `detail:${id}`;
-        const spec = { type: 'issue-detail', params: { id } };
-        // Ensure per-subscription issue store exists before subscribing
-        try {
-          sub_issue_stores.register(client_id, spec);
-        } catch {
-          // ignore
-        }
-        // Subscribe server-side
-        void subscriptions
-          .subscribeList(client_id, spec)
-          .then((unsub) => {
-            // Unsubscribe previous if any
-            if (unsub_detail) {
-              void unsub_detail().catch(() => {});
-            }
-            unsub_detail = unsub;
-          })
-          .catch((err) => {
-            log('detail subscribe failed: %o', err);
-            showFatalFromError(err, 'issue details');
-          });
-      } else {
-        try {
-          dialog.close();
-        } catch {
-          // ignore
-        }
-        if (detail) {
-          detail.clear();
-        }
-        detail_mount.hidden = true;
-        if (unsub_detail) {
-          void unsub_detail().catch(() => {});
-          unsub_detail = null;
-        }
-      }
-    });
+    /** Subscribe again to the open issue, after its store was dropped. */
+    function reloadIssue() {
+      stopDetailSubscription();
+      shown_id = null;
+      showIssue(store.getState().selected_id);
+    }
+
+    showIssue(store.getState().selected_id);
+    store.subscribe((s) => showIssue(s.selected_id));
 
     // Removed: issues-changed handling. All views re-render from
     // per-subscription stores which are updated by snapshot/upsert/delete.
