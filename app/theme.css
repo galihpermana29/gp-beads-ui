@@ -207,13 +207,17 @@ button.id-copy:hover {
 }
 
 /* Issues and Epics */
-#list-panel .panel__header {
+#list-panel .panel__header,
+.route.epics .panel__header,
+.for-you .panel__header {
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 16px;
-
-  input[type='search'] {
-    max-width: 320px;
-  }
+  height: auto;
+  min-height: 0;
+  padding: 12px 16px;
+}
+.route.epics .panel__header + .epic-group {
+  margin-top: 0;
 }
 .filter-dropdown__trigger {
   height: 28px;
@@ -320,32 +324,130 @@ button.id-copy:hover {
   backdrop-filter: none;
 }
 
-/* Board */
-.board-filters {
+/* Filters, the same in every view */
+.filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px 0;
 
   select {
-    max-width: 240px;
+    max-width: 200px;
     text-overflow: ellipsis;
   }
-  select.is-active,
-  [aria-pressed='true'] {
+  select.is-active {
     border-color: var(--accent);
     color: var(--accent);
   }
 }
-.board-filters__clear {
+#list-panel .panel__header input.filter-bar__search,
+input[type='search'].filter-bar__search {
+  flex: 0 1 240px;
+  min-width: 160px;
+}
+.filter-bar__clear {
   border-color: transparent;
   background: none;
   color: var(--muted);
 }
 
+/* Board */
+.column-menu {
+  position: relative;
+  margin-left: auto;
+}
+.column-menu__hidden,
+.column-menu__count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.column-menu__panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  width: 250px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 6px;
+    cursor: pointer;
+  }
+  .column-menu__count {
+    margin-left: auto;
+  }
+  button {
+    border-color: transparent;
+    background: none;
+    color: var(--muted);
+  }
+  li button {
+    width: 28px;
+    padding: 0;
+  }
+  button:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  button:disabled {
+    opacity: 0.3;
+  }
+}
+.column-menu__reset {
+  width: 100%;
+  margin-top: 4px;
+}
+.board-column__add {
+  flex: none;
+  width: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+.board-column__add:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.board-empty {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+/* The column already says it. */
+#agent-col .agent-mark {
+  display: none;
+}
+.board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
 .route.board .board-root {
-  grid-template-columns: repeat(4, minmax(270px, 1fr));
+  grid-template-columns: repeat(var(--board-columns, 4), minmax(250px, 1fr));
   gap: 12px;
   padding: 12px 16px 16px;
 }
@@ -1224,6 +1326,85 @@ button:disabled {
   justify-self: start;
 }
 
+/* For you */
+.for-you__body {
+  overflow: auto;
+  padding: 0 16px 16px;
+}
+.for-you__empty {
+  color: var(--muted);
+}
+.for-you__section {
+  max-width: 860px;
+  margin-bottom: 24px;
+
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    list-style: none;
+  }
+}
+.for-you__count {
+  color: var(--muted);
+  font-weight: 400;
+}
+.for-you__hint {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.for-you__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 12px;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+  &:hover {
+    background: var(--hover);
+  }
+}
+.for-you__open {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none !important;
+  text-align: left;
+}
+.for-you__title {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.for-you__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+}
+.for-you__done {
+  flex: none;
+}
+
 /* Phones: the header gets a second row for the tabs. */
 @media (max-width: 640px) {
   html[data-theme] {
@@ -1263,5 +1444,80 @@ button:disabled {
   textarea,
   #detail-root .text-section textarea {
     font-size: 16px;
+  }
+  .header-nav#top-nav .tab {
+    padding-inline: 8px;
+  }
+  .filter-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+
+    select {
+      width: 100%;
+      max-width: none;
+    }
+  }
+  #list-panel .panel__header input.filter-bar__search,
+  input[type='search'].filter-bar__search {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .filter-dropdown__trigger {
+    white-space: nowrap;
+  }
+  .column-menu {
+    margin-left: 0;
+  }
+  .epic-header progress {
+    width: 56px;
+  }
+  .column-menu__panel {
+    right: auto;
+    left: 0;
+  }
+
+  /* A row of seven columns does not fit: show the title above the rest. */
+  .table {
+    display: block;
+
+    colgroup,
+    thead,
+    .col-assignee {
+      display: none;
+    }
+    tbody {
+      display: block;
+    }
+    tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px 14px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    tbody tr:last-child {
+      border-bottom: 0;
+    }
+    td {
+      height: auto;
+      padding: 0;
+      border: 0;
+    }
+    .col-title {
+      order: -1;
+      flex: 1 0 100%;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .col-title .editable {
+      white-space: normal;
+    }
+    td .badge-select {
+      field-sizing: content;
+      color: var(--muted);
+      font-size: 13px;
+    }
   }
 }

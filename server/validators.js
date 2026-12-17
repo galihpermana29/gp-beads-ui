@@ -14,6 +14,7 @@ const SUBSCRIPTION_TYPES = new Set([
   'epics',
   'blocked-issues',
   'status-blocked-issues',
+  'deferred-issues',
   'ready-issues',
   'in-progress-issues',
   'closed-issues',

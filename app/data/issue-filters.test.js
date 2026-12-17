@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
-  EMPTY_BOARD_FILTERS,
+  EMPTY_FILTERS,
   NONE,
-  boardFilterOptions,
-  matchesBoardFilters,
-  normalizeBoardFilters
-} from './board-filters.js';
+  filterOptions,
+  matchesFilters,
+  normalizeFilters
+} from './issue-filters.js';
 
 const ISSUES = [
   { id: 'E-1', title: 'Cart', labels: ['repo:web'] },
@@ -20,15 +20,15 @@ const ISSUES = [
 ];
 
 /**
- * @param {Partial<import('./board-filters.js').BoardFilters>} filters
+ * @param {Partial<import('./issue-filters.js').IssueFilters>} filters
  */
 function idsFor(filters) {
   return ISSUES.filter((it) =>
-    matchesBoardFilters(it, { ...EMPTY_BOARD_FILTERS, ...filters })
+    matchesFilters(it, { ...EMPTY_FILTERS, ...filters })
   ).map((it) => it.id);
 }
 
-describe('data/board-filters', () => {
+describe('data/issue-filters', () => {
   test('shows everything without filters', () => {
     expect(idsFor({})).toEqual(['E-1', 'E-1.1', 'E-1.2', 'X-1']);
   });
@@ -45,22 +45,21 @@ describe('data/board-filters', () => {
   });
 
   test('combines filters', () => {
-    expect(idsFor({ repo: 'web', epic: 'E-1', agent: true })).toEqual([
-      'E-1.1'
-    ]);
+    expect(
+      idsFor({ repo: 'web', epic: 'E-1', label: 'ready-for-agent' })
+    ).toEqual(['E-1.1']);
   });
 
   test('collects options, finding parents by their children', () => {
-    expect(boardFilterOptions(ISSUES)).toEqual({
+    expect(filterOptions(ISSUES)).toEqual({
       repos: ['api', 'web'],
+      labels: ['ready-for-agent'],
       epics: [{ id: 'E-1', title: 'Cart' }]
     });
   });
 
   test('ignores broken stored values', () => {
-    expect(normalizeBoardFilters(null)).toEqual(EMPTY_BOARD_FILTERS);
-    expect(normalizeBoardFilters({ repo: 1, agent: 'yes' })).toEqual(
-      EMPTY_BOARD_FILTERS
-    );
+    expect(normalizeFilters(null)).toEqual(EMPTY_FILTERS);
+    expect(normalizeFilters({ repo: 1, agent: 'yes' })).toEqual(EMPTY_FILTERS);
   });
 });

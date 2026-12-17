@@ -7,7 +7,7 @@
  * @import { Status } from '../protocol.js'
  */
 /**
- * @typedef {{ id: string, title?: string, status?: Status, priority?: number, issue_type?: string, labels?: string[], parent?: string, created_at?: number, updated_at?: number, closed_at?: number }} IssueLite
+ * @typedef {{ id: string, title?: string, status?: Status, priority?: number, issue_type?: string, labels?: string[], parent?: string, description?: string, notes?: string, created_at?: number, updated_at?: number, closed_at?: number }} IssueLite
  */
 import { cmpClosedDesc, cmpPriorityThenCreated } from './sort.js';
 
@@ -39,7 +39,7 @@ export function createListSelectors(issue_stores = undefined) {
    * Get entities for a Board column with column-specific sort.
    *
    * @param {string} client_id
-   * @param {'ready'|'blocked'|'in_progress'|'closed'} mode
+   * @param {'ready'|'blocked'|'in_progress'|'deferred'|'closed'} mode
    * @returns {IssueLite[]}
    */
   function selectBoardColumn(client_id, mode) {
@@ -62,7 +62,7 @@ export function createListSelectors(issue_stores = undefined) {
    * deduplicated by id — first occurrence wins — before sorting.
    *
    * @param {string[]} client_ids
-   * @param {'ready'|'blocked'|'in_progress'|'closed'} mode
+   * @param {'ready'|'blocked'|'in_progress'|'deferred'|'closed'} mode
    * @returns {IssueLite[]}
    */
   function selectBoardColumnUnion(client_ids, mode) {
@@ -86,7 +86,7 @@ export function createListSelectors(issue_stores = undefined) {
     if (mode === 'closed') {
       merged.sort(cmpClosedDesc);
     } else {
-      // ready/blocked/in_progress share the same sort
+      // every other column shares the same sort
       merged.sort(cmpPriorityThenCreated);
     }
     return merged;

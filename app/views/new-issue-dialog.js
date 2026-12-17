@@ -1,3 +1,6 @@
+/**
+ * @import { SettableStatus } from '../protocol.js'
+ */
 import {
   acceptFileDrag,
   getImageFiles,
@@ -8,6 +11,17 @@ import {
 } from '../utils/image-upload.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { priority_levels } from '../utils/priority.js';
+import { statusLabel } from '../utils/status.js';
+import { showToast } from '../utils/toast.js';
+
+/**
+ * Values that the form starts with, such as those of a board column.
+ *
+ * @typedef {{ status: SettableStatus, labels: string[], parent: string }} IssueDefaults
+ */
+
+/** @type {readonly SettableStatus[]} */
+const NEW_ISSUE_STATUSES = ['open', 'in_progress', 'deferred'];
 
 /**
  * Create and manage the New Issue dialog (native <dialog>).
@@ -16,7 +30,7 @@ import { priority_levels } from '../utils/priority.js';
  * @param {(type: import('../protocol.js').MessageType, payload?: unknown) => Promise<unknown>} sendFn - Transport function
  * @param {{ gotoIssue: (id: string) => void }} router - Router for opening details after create
  * @param {{ setState: (patch: any) => void, getState: () => any }} [store]
- * @returns {{ open: () => void, close: () => void }}
+ * @returns {{ open: (defaults?: Partial<IssueDefaults>) => void, close: () => void }}
  */
 export function createNewIssueDialog(mount_element, sendFn, router, store) {
   const dialog = /** @type {HTMLDialogElement} */ (
@@ -42,6 +56,12 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
 
           <label for="new-priority">Priority</label>
           <select id="new-priority" name="priority" aria-label="Priority"></select>
+
+          <label for="new-status">Status</label>
+          <select id="new-status" name="status"></select>
+
+          <label for="new-parent">Parent</label>
+          <input id="new-parent" name="parent" type="text" placeholder="Issue ID, optional" autocomplete="off" />
 
           <label for="new-labels">Labels</label>
           <input id="new-labels" name="labels" type="text" placeholder="comma,separated" />
@@ -74,6 +94,12 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
   );
   const sel_priority = /** @type {HTMLSelectElement} */ (
     dialog.querySelector('#new-priority')
+  );
+  const sel_status = /** @type {HTMLSelectElement} */ (
+    dialog.querySelector('#new-status')
+  );
+  const input_parent = /** @type {HTMLInputElement} */ (
+    dialog.querySelector('#new-parent')
   );
   const input_labels = /** @type {HTMLInputElement} */ (
     dialog.querySelector('#new-labels')
@@ -120,6 +146,10 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
       o.textContent = `${i} – ${label}`;
       sel_priority.appendChild(o);
     }
+
+    for (const status of NEW_ISSUE_STATUSES) {
+      sel_status.append(new Option(statusLabel(status), status));
+    }
   }
   populateSelects();
 
@@ -142,6 +172,8 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
     input_title.disabled = is_busy;
     sel_type.disabled = is_busy;
     sel_priority.disabled = is_busy;
+    sel_status.disabled = is_busy;
+    input_parent.disabled = is_busy;
     input_labels.disabled = is_busy;
     input_description.disabled = is_busy;
     btn_cancel.disabled = is_busy;
@@ -250,16 +282,6 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
   }
 
   /**
-   * Extract numeric suffix from an id like "UI-123"; return -1 when absent.
-   *
-   * @param {string} id
-   */
-  function idNumeric(id) {
-    const m = /-(\d+)$/.exec(String(id || ''));
-    return m && m[1] ? Number(m[1]) : -1;
-  }
-
-  /**
    * Submit handler: validate, create, then open the created issue details.
    *
    * @returns {Promise<void>}
@@ -288,8 +310,13 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    /** @type {{ title: string, type?: string, priority?: number, description?: string }} */
-    const payload = { title };
+    /** @type {{ title: string, status: string, labels: string[], parent: string, type?: string, priority?: number, description?: string }} */
+    const payload = {
+      title,
+      status: sel_status.value,
+      labels,
+      parent: input_parent.value.trim()
+    };
     if (type.length > 0) {
       payload.type = type;
     }
@@ -308,51 +335,25 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
     }
 
     setBusy(true);
+    /** @type {any} */
+    let created = null;
     try {
-      await sendFn('create-issue', payload);
-    } catch {
+      created = await sendFn('create-issue', payload);
+    } catch (err) {
       setBusy(false);
-      setError('Failed to create issue');
+      const reason = /** @type {{ message?: unknown } | null} */ (err)?.message;
+      setError(
+        typeof reason === 'string' && reason.length > 0
+          ? `Failed to create issue: ${reason}`
+          : 'Failed to create issue'
+      );
       return;
     }
 
     saveDefaults();
-
-    // Best-effort: find the created id by matching title among open issues and picking the highest numeric id
-    /** @type {any} */
-    let list = null;
-    try {
-      list = await sendFn('list-issues', {
-        filters: { status: 'open', limit: 50 }
-      });
-    } catch {
-      list = null;
-    }
-    let created_id = '';
-    if (Array.isArray(list)) {
-      const matches = list.filter((it) => String(it.title || '') === title);
-      if (matches.length > 0) {
-        let best = matches[0];
-        for (const it of matches) {
-          const ai = idNumeric(best.id || '');
-          const bi = idNumeric(it.id || '');
-          if (bi > ai) {
-            best = it;
-          }
-        }
-        created_id = String(best.id || '');
-      }
-    }
-
-    // Apply labels if any
-    if (created_id && labels.length > 0) {
-      for (const label of labels) {
-        try {
-          await sendFn('label-add', { id: created_id, label });
-        } catch {
-          // ignore label failures
-        }
-      }
+    const created_id = String(created?.id ?? '');
+    if (created?.warning) {
+      showToast(String(created.warning), 'error', 8000);
     }
 
     // Navigate to created issue if found
@@ -399,8 +400,14 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
   });
 
   return {
-    open() {
+    /**
+     * @param {Partial<IssueDefaults>} [defaults] - Values to start with.
+     */
+    open(defaults = {}) {
       form.reset();
+      sel_status.value = defaults.status ?? 'open';
+      input_parent.value = defaults.parent ?? '';
+      input_labels.value = (defaults.labels ?? []).join(', ');
       clearError();
       opened_in = getWorkspacePath();
       loadDefaults();

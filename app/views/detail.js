@@ -1,3 +1,6 @@
+/**
+ * @import { ViewName } from '../state.js'
+ */
 // Issue Detail view implementation (lit-html based)
 import { html, render } from 'lit-html';
 import { parseView } from '../router.js';
@@ -329,7 +332,7 @@ export function createDetailView(
 
   /** @param {string} id */
   function issueHref(id) {
-    /** @type {'issues'|'epics'|'board'} */
+    /** @type {ViewName} */
     const view = parseView(window.location.hash || '');
     return issueHashFor(view, id);
   }

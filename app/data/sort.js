@@ -28,9 +28,8 @@ export function cmpPriorityThenCreated(a, b) {
   if (ca !== cb) {
     return ca < cb ? -1 : 1;
   }
-  const ida = a.id;
-  const idb = b.id;
-  return ida < idb ? -1 : ida > idb ? 1 : 0;
+  // Compare the numbers in an id as numbers, so `.2` comes before `.11`.
+  return a.id.localeCompare(b.id, 'en', { numeric: true });
 }
 
 /**

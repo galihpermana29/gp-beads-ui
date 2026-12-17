@@ -1,11 +1,20 @@
 /**
  * @import { Status } from '../protocol.js'
+ * @import { IssueLite } from '../data/list-selectors.js'
+ * @import { ViewName } from '../state.js'
  * @import { StatusFilter } from '../utils/status.js'
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
+import {
+  filterOptions,
+  matchesFilters,
+  normalizeFilters,
+  sameFilters
+} from '../data/issue-filters.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc } from '../data/sort.js';
+import { normalizeTypeFilters } from '../state.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
@@ -15,13 +24,12 @@ import {
   sameStatusFilters,
   statusLabel
 } from '../utils/status.js';
+import { filterBarTemplate } from './filter-bar.js';
 import { createIssueRowRenderer } from './issue-row.js';
 
 // List view implementation; requires a transport send function.
 
-/**
- * @typedef {{ id: string, title?: string, status?: Status, priority?: number, issue_type?: string, assignee?: string, labels?: string[] }} Issue
- */
+/** @typedef {IssueLite} Issue */
 
 /**
  * Create the Issues List view.
@@ -58,8 +66,7 @@ export function createListView(
   /** @type {any} */ (void _subscriptions);
   /** @type {StatusFilter[]} */
   let status_filters = [];
-  /** @type {string} */
-  let search_text = '';
+  let filters = normalizeFilters(store?.getState().filters);
   /** @type {Issue[]} */
   let issues_cache = [];
   /** @type {string[]} */
@@ -71,23 +78,11 @@ export function createListView(
   let status_dropdown_open = false;
   let type_dropdown_open = false;
 
-  /**
-   * Normalize legacy string filter to array format.
-   *
-   * @param {string | string[] | undefined} val
-   * @returns {string[]}
-   */
-  function normalizeTypeFilter(val) {
-    if (Array.isArray(val)) return val;
-    if (typeof val === 'string' && val !== '') return [val];
-    return [];
-  }
-
   // Shared row renderer (used in template below)
   const row_renderer = createIssueRowRenderer({
     navigate: (id) => {
       const nav = navigateFn || ((h) => (window.location.hash = h));
-      /** @type {'issues'|'epics'|'board'} */
+      /** @type {ViewName} */
       const view = store ? store.getState().view : 'issues';
       nav(issueHashFor(view, id));
     },
@@ -143,18 +138,12 @@ export function createListView(
   };
 
   /**
-   * Event: search input.
+   * @param {Partial<typeof filters>} patch
    */
-  /**
-   * @param {Event} ev
-   */
-  const onSearchInput = (ev) => {
-    const input = /** @type {HTMLInputElement} */ (ev.currentTarget);
-    search_text = input.value;
-    log('search input %s', search_text);
-    if (store) {
-      store.setState({ filters: { search: search_text } });
-    }
+  const onFiltersChange = (patch) => {
+    filters = { ...filters, ...patch };
+    log('filters %o', filters);
+    store?.setState({ filters });
     doRender();
   };
 
@@ -219,8 +208,7 @@ export function createListView(
     const s = store.getState();
     if (s && s.filters && typeof s.filters === 'object') {
       status_filters = normalizeStatusFilters(s.filters.status);
-      search_text = s.filters.search || '';
-      type_filters = normalizeTypeFilter(s.filters.type);
+      type_filters = normalizeTypeFilters(s.filters.type);
     }
   }
   // Initial values are reflected via bound `.value` in the template
@@ -236,21 +224,13 @@ export function createListView(
     const is_ready_scope = status_filters.includes('ready');
     const stored_status_filters = status_filters.filter((s) => s !== 'ready');
 
-    let filtered = issues_cache;
+    let filtered = issues_cache.filter((it) => matchesFilters(it, filters));
     if (stored_status_filters.length > 0) {
       filtered = filtered.filter((it) =>
         /** @type {string[]} */ (stored_status_filters).includes(
           String(it.status || '')
         )
       );
-    }
-    if (search_text) {
-      const needle = search_text.toLowerCase();
-      filtered = filtered.filter((it) => {
-        const a = String(it.id).toLowerCase();
-        const b = String(it.title || '').toLowerCase();
-        return a.includes(needle) || b.includes(needle);
-      });
     }
     if (type_filters.length > 0) {
       filtered = filtered.filter((it) =>
@@ -349,12 +329,11 @@ export function createListView(
             )}
           </div>
         </div>
-        <input
-          type="search"
-          placeholder="Search…"
-          @input=${onSearchInput}
-          .value=${search_text}
-        />
+        ${filterBarTemplate(
+          filters,
+          filterOptions(issues_cache),
+          onFiltersChange
+        )}
       </div>
       <div class="panel__body" id="list-root">
         ${filtered.length === 0
@@ -576,7 +555,7 @@ export function createListView(
       const id = current ? current.getAttribute('data-issue-id') : '';
       if (id) {
         const nav = navigateFn || ((h) => (window.location.hash = h));
-        /** @type {'issues'|'epics'|'board'} */
+        /** @type {ViewName} */
         const view = store ? store.getState().view : 'issues';
         nav(issueHashFor(view, id));
       }
@@ -607,20 +586,21 @@ export function createListView(
       }
       if (s.filters && typeof s.filters === 'object') {
         const next_status = normalizeStatusFilters(s.filters.status);
-        const next_search = s.filters.search || '';
+        const next_filters = normalizeFilters(s.filters);
         let needs_render = false;
         const status_changed = !sameStatusFilters(next_status, status_filters);
         if (status_changed) {
           status_filters = next_status;
+          filters = next_filters;
           // Reload on any status scope change to keep cache correct
           void load();
           return;
         }
-        if (next_search !== search_text) {
-          search_text = next_search;
+        if (!sameFilters(next_filters, filters)) {
+          filters = next_filters;
           needs_render = true;
         }
-        const next_type_arr = normalizeTypeFilter(s.filters.type);
+        const next_type_arr = normalizeTypeFilters(s.filters.type);
         const type_changed =
           JSON.stringify(next_type_arr) !== JSON.stringify(type_filters);
         if (type_changed) {

@@ -584,7 +584,10 @@ describe('views/board Blocked lane union', () => {
     await flush();
 
     expect(calls).toEqual([
-      ['update-status', { id: 'S-1', status: 'blocked' }]
+      [
+        'move-issue',
+        { id: 'S-1', status: 'blocked', add_labels: [], remove_labels: [] }
+      ]
     ]);
   });
 
@@ -593,21 +596,30 @@ describe('views/board Blocked lane union', () => {
     dropOn(ready.mount, 'ready-col', 'S-1');
     await flush();
     expect(ready.calls).toEqual([
-      ['update-status', { id: 'S-1', status: 'open' }]
+      [
+        'move-issue',
+        { id: 'S-1', status: 'open', add_labels: [], remove_labels: [] }
+      ]
     ]);
 
     const in_progress = await setupDropBoard();
     dropOn(in_progress.mount, 'in-progress-col', 'S-1');
     await flush();
     expect(in_progress.calls).toEqual([
-      ['update-status', { id: 'S-1', status: 'in_progress' }]
+      [
+        'move-issue',
+        { id: 'S-1', status: 'in_progress', add_labels: [], remove_labels: [] }
+      ]
     ]);
 
     const closed = await setupDropBoard();
     dropOn(closed.mount, 'closed-col', 'S-1');
     await flush();
     expect(closed.calls).toEqual([
-      ['update-status', { id: 'S-1', status: 'closed' }]
+      [
+        'move-issue',
+        { id: 'S-1', status: 'closed', add_labels: [], remove_labels: [] }
+      ]
     ]);
   });
 

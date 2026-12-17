@@ -1,7 +1,15 @@
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
+import {
+  filterOptions,
+  hasFilters,
+  matchesFilters,
+  normalizeFilters,
+  sameFilters
+} from '../data/issue-filters.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
+import { filterBarTemplate } from './filter-bar.js';
 import { createIssueRowRenderer } from './issue-row.js';
 
 /**
@@ -12,8 +20,10 @@ import { createIssueRowRenderer } from './issue-row.js';
  * Epics view (push-only):
  * - Derives epic groups from the local issues store (no RPC reads).
  * - Subscribes to `tab:epics` for top-level membership.
- * - On expand, subscribes to `detail:{id}` (issue-detail) for the epic.
- * - Renders children from the epic detail's `dependents` list.
+ * - Renders children from `tab:epics:open` and `tab:epics:closed`, which have
+ *   every field.
+ * - When those have no children for an epic yet, expanding it subscribes to
+ *   `detail:{id}` and shows the `dependents` from there.
  * - Provides inline edits via mutations; UI re-renders on push.
  *
  * @param {HTMLElement} mount_element
@@ -21,14 +31,19 @@ import { createIssueRowRenderer } from './issue-row.js';
  * @param {(id: string) => void} goto_issue - Navigate to issue detail.
  * @param {{ subscribeList: (client_id: string, spec: { type: string, params?: Record<string, string|number|boolean> }) => Promise<() => Promise<void>>, selectors: { getIds: (client_id: string) => string[], count?: (client_id: string) => number } }} [subscriptions]
  * @param {{ snapshotFor?: (client_id: string) => any[], subscribe?: (fn: (client_id?: string) => void) => () => void }} [issue_stores]
+ * @param {{ getState: () => any, setState: (patch: any) => void, subscribe: (fn: (s: any) => void) => () => void }} [store]
  */
 export function createEpicsView(
   mount_element,
   data,
   goto_issue,
   subscriptions = undefined,
-  issue_stores = undefined
+  issue_stores = undefined,
+  store = undefined
 ) {
+  let filters = normalizeFilters(store?.getState().filters);
+  /** @type {Map<string, any[]>} */
+  let children_by_parent = new Map();
   /** @type {any[]} */
   let groups = [];
   /** @type {Set<string>} */
@@ -44,7 +59,7 @@ export function createEpicsView(
    * @param {string | undefined} client_id
    */
   function shouldRefreshForClient(client_id) {
-    if (!client_id || client_id === 'tab:epics') {
+    if (!client_id || client_id.startsWith('tab:epics')) {
       return true;
     }
     if (!client_id.startsWith('detail:')) {
@@ -85,15 +100,83 @@ export function createEpicsView(
     render(template(), mount_element);
   }
 
-  function template() {
-    if (!groups.length) {
-      return html`<div class="panel__header muted">No epics found.</div>`;
+  /** Issues of the open workspace, as far as they arrived. */
+  function knownIssues() {
+    return selectors
+      ? selectors.selectBoardColumnUnion(
+          ['tab:epics:open', 'tab:epics:closed'],
+          'ready'
+        )
+      : [];
+  }
+
+  /**
+   * @param {string} epic_id
+   */
+  function childrenOf(epic_id) {
+    return (
+      children_by_parent.get(epic_id) ??
+      selectors?.selectEpicChildren(epic_id) ??
+      []
+    );
+  }
+
+  /**
+   * @param {Partial<typeof filters>} patch
+   */
+  function onFiltersChange(patch) {
+    filters = { ...filters, ...patch };
+    store?.setState({ filters });
+    doRender();
+  }
+
+  store?.subscribe((state) => {
+    const next = normalizeFilters(state.filters);
+    if (!sameFilters(next, filters)) {
+      filters = next;
+      if (state.view === 'epics') {
+        doRender();
+      }
     }
-    return html`${repeat(
-      groups,
-      (group) => String(group.epic?.id || ''),
-      groupTemplate
-    )}`;
+  });
+
+  function template() {
+    const issues = knownIssues();
+    children_by_parent = new Map();
+    for (const issue of issues) {
+      if (issue.parent) {
+        const siblings = children_by_parent.get(issue.parent) ?? [];
+        children_by_parent.set(issue.parent, [...siblings, issue]);
+      }
+    }
+    // The epics list has no labels, priority or text to filter on.
+    const issue_by_id = new Map(issues.map((it) => [it.id, it]));
+    const is_filtered = hasFilters(filters);
+    const shown = is_filtered
+      ? groups.filter(
+          ({ epic }) =>
+            matchesFilters(issue_by_id.get(epic.id) ?? epic, filters) ||
+            childrenOf(epic.id).some((it) => matchesFilters(it, filters))
+        )
+      : groups;
+    return html`
+      ${store
+        ? html`<div class="panel__header">
+            ${filterBarTemplate(
+              filters,
+              filterOptions(issues),
+              onFiltersChange
+            )}
+          </div>`
+        : null}
+      ${shown.length === 0
+        ? html`<div class="panel__header muted">
+            ${is_filtered && groups.length > 0
+              ? 'No epics match these filters.'
+              : 'No epics found.'}
+          </div>`
+        : repeat(shown, (group) => String(group.epic?.id || ''), groupTemplate)}
+    `;
   }
 
   /**
@@ -102,10 +185,14 @@ export function createEpicsView(
   function groupTemplate(g) {
     const epic = g.epic || {};
     const id = String(epic.id || '');
-    const is_open = expanded.has(id);
-    // Compose children via selectors
-    const list = selectors ? selectors.selectEpicChildren(id) : [];
-    const is_loading = loading.has(id);
+    const children = childrenOf(id);
+    const matching = children.filter((it) => matchesFilters(it, filters));
+    // When only the epic itself matches, its children are still the answer.
+    const list = matching.length > 0 ? matching : children;
+    const is_filtered = hasFilters(filters);
+    // While filtering, show what was found without another click.
+    const is_open = is_filtered || expanded.has(id);
+    const is_loading = loading.has(id) && children.length === 0;
     return html`
       <div class="epic-group" data-epic-id=${id}>
         <div
@@ -189,6 +276,10 @@ export function createEpicsView(
   async function toggle(epic_id) {
     if (!expanded.has(epic_id)) {
       expanded.add(epic_id);
+      if (children_by_parent.has(epic_id)) {
+        doRender();
+        return;
+      }
       loading.add(epic_id);
       doRender();
       // Subscribe to epic detail; children are rendered from `dependents`

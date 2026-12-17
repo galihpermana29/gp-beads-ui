@@ -1,66 +1,48 @@
 /**
- * @import { Status } from '../protocol.js'
+ * @import { BoardColumn } from '../data/board-columns.js'
+ * @import { IssueDefaults } from './new-issue-dialog.js'
+ * @import { IssueLite } from '../data/list-selectors.js'
  */
-import { html, render } from 'lit-html';
+import { html, nothing, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import {
-  boardFilterOptions,
-  matchesBoardFilters,
-  normalizeBoardFilters
-} from '../data/board-filters.js';
+  changesForColumn,
+  findColumn,
+  readyColumnOf
+} from '../data/board-columns.js';
+import {
+  NONE,
+  filterOptions,
+  matchesFilters,
+  normalizeFilters,
+  sameFilters
+} from '../data/issue-filters.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
+import { columnSettingsOf } from '../state.js';
+import { repoLabel } from '../utils/issue-labels.js';
 import { debug } from '../utils/logging.js';
 import { showToast } from '../utils/toast.js';
 import { boardCardContent } from './board-card.js';
-import { boardFiltersTemplate } from './board-filters.js';
-
-/**
- * @typedef {{
- *   id: string,
- *   title?: string,
- *   status?: Status,
- *   priority?: number,
- *   issue_type?: string,
- *   labels?: string[],
- *   parent?: string,
- *   created_at?: number,
- *   updated_at?: number,
- *   closed_at?: number
- * }} IssueLite
- */
-
-/**
- * Map column IDs to their corresponding status values.
- *
- * The Blocked lane is the union of dependency-blocked issues and issues whose
- * stored status is `blocked`. A drop must produce membership in the lane it
- * lands on, and setting `open` only lands in Blocked when the issue happens to
- * be dependency-blocked — so `blocked-col` sets the stored status `blocked`.
- *
- * @type {Record<string, 'open'|'in_progress'|'blocked'|'closed'>}
- */
-const COLUMN_STATUS_MAP = {
-  'blocked-col': 'blocked',
-  'ready-col': 'open',
-  'in-progress-col': 'in_progress',
-  'closed-col': 'closed'
-};
+import { boardColumnMenu } from './board-column-menu.js';
+import { filterBarTemplate } from './filter-bar.js';
 
 const BOARD_CLIENT_IDS = [
   'tab:board:ready',
   'tab:board:blocked',
   'tab:board:status-blocked',
   'tab:board:in-progress',
-  'tab:board:closed'
+  'tab:board:closed',
+  'tab:board:deferred'
 ];
 
 /**
- * Create the Board view with Blocked, Ready, In progress, Closed.
+ * Create the Board view. The columns come from `board-columns.js`, and each
+ * issue is in exactly one of them.
  * Push-only: derives items from per-subscription stores.
  *
  * Sorting rules:
- * - Ready/Blocked/In progress: priority asc, then created_at asc.
+ * - All columns but Closed: priority asc, then created_at asc.
  * - Closed: closed_at desc.
  *
  * @param {HTMLElement} mount_element
@@ -69,7 +51,8 @@ const BOARD_CLIENT_IDS = [
  * @param {{ getState: () => any, setState: (patch: any) => void, subscribe?: (fn: (s:any)=>void)=>()=>void }} [store]
  * @param {{ selectors: { getIds: (client_id: string) => string[], count?: (client_id: string) => number } }} [subscriptions]
  * @param {{ snapshotFor?: (client_id: string) => any[], subscribe?: (fn: (client_id?: string) => void) => () => void, subscribeFor?: (client_ids: string | string[], fn: (client_id: string) => void) => () => void }} [issueStores]
- * @param {(type: string, payload: unknown) => Promise<unknown>} [transport] - Transport function for sending updates
+ * @param {(type: string, payload: unknown) => Promise<unknown>} [transport] - Transport function for sending updates. Throws when an update fails.
+ * @param {(defaults: IssueDefaults) => void} [openNewIssue]
  * @returns {{ load: () => Promise<void>, clear: () => void }}
  */
 export function createBoardView(
@@ -79,7 +62,8 @@ export function createBoardView(
   store,
   subscriptions = undefined,
   issueStores = undefined,
-  transport = undefined
+  transport = undefined,
+  openNewIssue = undefined
 ) {
   const log = debug('views:board');
   /** @type {IssueLite[]} */
@@ -88,6 +72,8 @@ export function createBoardView(
   let list_blocked = [];
   /** @type {IssueLite[]} */
   let list_in_progress = [];
+  /** @type {IssueLite[]} */
+  let list_deferred = [];
   /** @type {IssueLite[]} */
   let list_closed = [];
   /** @type {IssueLite[]} */
@@ -116,40 +102,88 @@ export function createBoardView(
     }
   }
 
-  let filters = normalizeBoardFilters(store?.getState().board);
+  let filters = normalizeFilters(store?.getState().filters);
+  let column_settings = columnSettingsOf(store?.getState() ?? {});
+  let is_menu_open = false;
   /** @type {Map<string, string>} */
   let epic_titles = new Map();
 
   function template() {
     // Use the unfiltered closed list, so a parent that was closed long ago
     // still has a title.
-    const options = boardFilterOptions([
+    const options = filterOptions([
       ...list_blocked,
       ...list_ready,
       ...list_in_progress,
+      ...list_deferred,
       ...list_closed_raw
     ]);
     epic_titles = new Map(options.epics.map(({ id, title }) => [id, title]));
+    const issues_by_column = groupByColumn();
+    const shown = column_settings.filter(({ is_visible }) => is_visible);
     return html`
-      ${boardFiltersTemplate(filters, options, onFiltersChange)}
-      <div class="panel__body board-root">
-        ${columnTemplate('Blocked', 'blocked-col', visible(list_blocked))}
-        ${columnTemplate('Ready', 'ready-col', visible(list_ready))}
-        ${columnTemplate(
-          'In Progress',
-          'in-progress-col',
-          visible(list_in_progress)
-        )}
-        ${columnTemplate('Closed', 'closed-col', visible(list_closed))}
+      <div class="board-toolbar">
+        ${filterBarTemplate(filters, options, onFiltersChange)}
+        ${boardColumnMenu({
+          settings: column_settings,
+          counts: new Map(
+            [...issues_by_column].map(([id, items]) => [id, items.length])
+          ),
+          is_open: is_menu_open,
+          onToggle: setMenuOpen,
+          onChange: onColumnsChange
+        })}
+      </div>
+      <div
+        class="panel__body board-root"
+        style=${`--board-columns: ${shown.length}`}
+      >
+        ${shown.length === 0
+          ? html`<p class="board-empty">
+              No columns are shown. Choose some under Columns.
+            </p>`
+          : repeat(
+              shown,
+              ({ id }) => id,
+              ({ id }) => {
+                const column = findColumn(id);
+                return column
+                  ? columnTemplate(column, issues_by_column.get(id) ?? [])
+                  : nothing;
+              }
+            )}
       </div>
     `;
   }
 
   /**
-   * @param {IssueLite[]} items
+   * Filtered issues of every column, hidden columns included.
+   *
+   * @returns {Map<string, IssueLite[]>}
    */
-  function visible(items) {
-    return items.filter((it) => matchesBoardFilters(it, filters));
+  function groupByColumn() {
+    /** @type {Map<string, IssueLite[]>} */
+    const groups = new Map(column_settings.map(({ id }) => [id, []]));
+    /** @type {Set<string>} */
+    const placed = new Set();
+    /**
+     * @param {IssueLite[]} items
+     * @param {(issue: IssueLite) => string} columnOf
+     */
+    const place = (items, columnOf) => {
+      for (const it of items) {
+        if (!placed.has(it.id) && matchesFilters(it, filters)) {
+          placed.add(it.id);
+          groups.get(columnOf(it))?.push(it);
+        }
+      }
+    };
+    place(list_in_progress, () => 'in-progress-col');
+    place(list_blocked, () => 'blocked-col');
+    place(list_deferred, () => 'deferred-col');
+    place(list_ready, readyColumnOf);
+    place(list_closed, () => 'closed-col');
+    return groups;
   }
 
   /**
@@ -158,17 +192,57 @@ export function createBoardView(
   function onFiltersChange(patch) {
     filters = { ...filters, ...patch };
     log('filters %o', filters);
-    store?.setState({ board: filters });
+    store?.setState({ filters });
     doRender();
   }
 
   /**
-   * @param {string} title
-   * @param {string} id
+   * @param {boolean} is_open
+   */
+  function setMenuOpen(is_open) {
+    is_menu_open = is_open;
+    doRender();
+  }
+
+  /**
+   * @param {typeof column_settings} settings
+   */
+  function onColumnsChange(settings) {
+    column_settings = settings;
+    if (store) {
+      const state = store.getState();
+      const path = state.workspace?.current?.path ?? '';
+      store.setState({
+        board: { columns: { ...state.board?.columns, [path]: settings } }
+      });
+    }
+    doRender();
+  }
+
+  /**
+   * Open the form with what the column and the filters already say.
+   *
+   * @param {BoardColumn} column
+   */
+  function onCreate(column) {
+    const labels = column.label ? [column.label] : [];
+    if (filters.repo !== '' && filters.repo !== NONE) {
+      labels.push(repoLabel(filters.repo));
+    }
+    openNewIssue?.({
+      status: column.status,
+      labels,
+      parent: filters.epic === NONE ? '' : filters.epic
+    });
+  }
+
+  /**
+   * @param {BoardColumn} column
    * @param {IssueLite[]} items
    */
-  function columnTemplate(title, id, items) {
-    const item_count = Array.isArray(items) ? items.length : 0;
+  function columnTemplate(column, items) {
+    const { id, title, can_create } = column;
+    const item_count = items.length;
     const count_label = item_count === 1 ? '1 issue' : `${item_count} issues`;
     return html`
       <section class="board-column" id=${id}>
@@ -206,7 +280,18 @@ export function createBoardView(
                   </option>
                 </select>
               </label>`
-            : ''}
+            : nothing}
+          ${can_create && openNewIssue
+            ? html`<button
+                type="button"
+                class="board-column__add"
+                aria-label=${`New issue in ${title}`}
+                title=${`New issue in ${title}`}
+                @click=${() => onCreate(column)}
+              >
+                +
+              </button>`
+            : nothing}
         </header>
         <div
           class="board-column__body"
@@ -251,6 +336,8 @@ export function createBoardView(
 
   /** @type {string|null} */
   let dragging_id = null;
+  /** Column that the dragged card came from. */
+  let dragged_from = '';
 
   /**
    * Handle card click, ignoring clicks during drag operations.
@@ -278,6 +365,7 @@ export function createBoardView(
       ev.dataTransfer.effectAllowed = 'move';
     }
     const target = /** @type {HTMLElement} */ (ev.target);
+    dragged_from = target.closest('.board-column')?.id ?? '';
     target.classList.add('board-card--dragging');
     log('dragstart %s', id);
   }
@@ -313,24 +401,51 @@ export function createBoardView(
   }
 
   /**
-   * Update issue status via WebSocket transport.
+   * Put an issue in a column, by changing its status and workflow labels.
    *
    * @param {string} issue_id
-   * @param {'open'|'in_progress'|'blocked'|'closed'} new_status
+   * @param {BoardColumn} column
    */
-  async function updateIssueStatus(issue_id, new_status) {
+  async function moveIssue(issue_id, column) {
     if (!transport) {
-      log('no transport available, status update skipped');
-      showToast('Cannot update status: not connected', 'error');
+      log('no transport available, move skipped');
+      showToast('Cannot move the issue: not connected', 'error');
       return;
     }
+    const issue = [
+      ...list_in_progress,
+      ...list_blocked,
+      ...list_deferred,
+      ...list_ready,
+      ...list_closed
+    ].find(({ id }) => id === issue_id);
+    if (!issue) {
+      log('move of unknown issue %s', issue_id);
+      return;
+    }
+    const changes = changesForColumn(column, issue);
+    // Opening an issue does not take away what blocks it.
+    const stays_blocked =
+      changes.status === 'open' &&
+      selectors !== null &&
+      selectors
+        .selectIssuesFor('tab:board:blocked')
+        .some(({ id }) => id === issue_id);
     try {
-      log('update-status %s → %s', issue_id, new_status);
-      await transport('update-status', { id: issue_id, status: new_status });
-      showToast('Status updated', 'success', 1500);
+      log('move %s → %s %o', issue_id, column.id, changes);
+      await transport('move-issue', { id: issue_id, ...changes });
+      if (stays_blocked) {
+        showToast(
+          `${issue_id} stays in Blocked until the issues that block it are closed`,
+          'info',
+          5000
+        );
+      } else {
+        showToast(`Moved to ${column.title}`, 'success', 1500);
+      }
     } catch (err) {
-      log('update-status failed: %o', err);
-      showToast('Failed to update status', 'error');
+      log('move failed: %o', err);
+      showToast(`Could not move ${issue_id}`, 'error');
     }
   }
 
@@ -490,10 +605,9 @@ export function createBoardView(
       return;
     }
 
-    const col_id = col.id;
-    const new_status = COLUMN_STATUS_MAP[col_id];
-    if (!new_status) {
-      log('drop on unknown column: %s', col_id);
+    const column = findColumn(col.id);
+    if (!column) {
+      log('drop on unknown column: %s', col.id);
       return;
     }
 
@@ -503,8 +617,10 @@ export function createBoardView(
       return;
     }
 
-    log('drop %s on %s → %s', issue_id, col_id, new_status);
-    void updateIssueStatus(issue_id, new_status);
+    if (dragged_from === column.id) {
+      return;
+    }
+    void moveIssue(issue_id, column);
   });
 
   /**
@@ -601,20 +717,16 @@ export function createBoardView(
           ['tab:board:blocked', 'tab:board:status-blocked'],
           'blocked'
         );
-        const ready_raw = selectors.selectBoardColumn(
-          'tab:board:ready',
-          'ready'
-        );
+        const ready = selectors.selectBoardColumn('tab:board:ready', 'ready');
         const closed = selectors.selectBoardColumn(
           'tab:board:closed',
           'closed'
         );
 
-        // Ready excludes items that are in progress
-        /** @type {Set<string>} */
-        const in_prog_ids = new Set(in_progress.map((i) => i.id));
-        const ready = ready_raw.filter((i) => !in_prog_ids.has(i.id));
-
+        list_deferred = selectors.selectBoardColumn(
+          'tab:board:deferred',
+          'deferred'
+        );
         list_ready = ready;
         list_blocked = blocked;
         list_in_progress = in_progress;
@@ -626,6 +738,7 @@ export function createBoardView(
       list_ready = [];
       list_blocked = [];
       list_in_progress = [];
+      list_deferred = [];
       list_closed = [];
       doRender();
     }
@@ -641,6 +754,30 @@ export function createBoardView(
       }
     }, BOARD_CLIENT_IDS);
   }
+
+  // The filters are shared with the other views, and the columns belong to the
+  // open workspace.
+  store?.subscribe?.((state) => {
+    const next_filters = normalizeFilters(state.filters);
+    const next_columns = columnSettingsOf(state);
+    const is_same =
+      sameFilters(next_filters, filters) &&
+      JSON.stringify(next_columns) === JSON.stringify(column_settings);
+    if (!is_same) {
+      filters = next_filters;
+      column_settings = next_columns;
+      if (state.view === 'board') {
+        doRender();
+      }
+    }
+  });
+
+  document.addEventListener('click', (ev) => {
+    const target = /** @type {Element} */ (ev.target);
+    if (is_menu_open && !target.closest('.column-menu')) {
+      setMenuOpen(false);
+    }
+  });
 
   return {
     async load() {
@@ -675,7 +812,8 @@ export function createBoardView(
           cnt('tab:board:blocked') +
           cnt('tab:board:status-blocked') +
           cnt('tab:board:in-progress') +
-          cnt('tab:board:closed');
+          cnt('tab:board:closed') +
+          cnt('tab:board:deferred');
         const data = /** @type {any} */ (_data);
         const can_fetch =
           data &&
@@ -734,6 +872,7 @@ export function createBoardView(
       list_ready = [];
       list_blocked = [];
       list_in_progress = [];
+      list_deferred = [];
       list_closed = [];
     }
   };

@@ -31,11 +31,16 @@ a generated `id`.
 - `update-status` payload:
   `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
   (bd's `pinned` and `hooked` statuses are machine-managed and rejected here)
+- `move-issue` payload:
+  `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed', add_labels: string[], remove_labels: string[] }`.
+  Reply payload is `{ id: string }`.
 - `edit-text` payload:
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
 - `create-issue` payload:
-  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string }`
+  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string, status?: string, labels?: string[], parent?: string }`.
+  Reply payload is `{ created: true, id: string, warning: string }`; `warning`
+  is empty unless the issue was created but its status could not be set.
 - `list-ready` payload: `{}`
 - Removed in v2: `subscribe-updates` and the `issues-changed` event. All list
   and detail updates flow via per-subscription push envelopes
@@ -52,10 +57,13 @@ a generated `id`.
 - Removed in v2: `list-issues` → use subscriptions and push
   (`docs/protocol/issues-push-v2.md`)
 - `update-status` → `bd update <id> --status <status>`
+- `move-issue` →
+  `bd update <id> --status <status> --defer "" --add-label <l> --remove-label <l>`
 - `edit-text` → `bd update <id> --title <t>` or `--description <d>` or
   `--acceptance-criteria <a>` or `--notes <n>` or `--design <z>`
 - `update-priority` → `bd update <id> --priority <n>`
-- `create-issue` → `bd create "title" -t <type> -p <prio> -d "desc"`
+- `create-issue` →
+  `bd create --title=<title> -t <type> -p <prio> -d <desc> -l <labels> --parent <id> --no-inherit-labels --silent`
 - `list-ready` → `bd ready --json`
 
 ## Errors

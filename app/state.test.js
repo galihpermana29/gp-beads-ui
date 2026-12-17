@@ -27,7 +27,7 @@ describe('state store', () => {
 
   test('normalizes a legacy scalar status filter', () => {
     const store = createStore({
-      filters: { status: /** @type {any} */ ('open'), search: '', type: '' }
+      filters: { status: /** @type {any} */ ('open'), search: '' }
     });
 
     expect(store.getState().filters.status).toEqual(['open']);

@@ -18,9 +18,10 @@
 
 - ✨ **Zero setup** – just run `bdui start`
 - 📺 **Live updates** – Monitors the beads database for changes
+- 🙋 **For you view** – Everything that waits for a person
 - 🔎 **Issues view** – Filter and search issues, edit inline
 - ⛰️ **Epics view** – Show progress per epic, expand rows, edit inline
-- 🏂 **Board view** – Blocked / Ready / In progress / Closed columns
+- 🏂 **Board view** – Columns you can show, hide and order
 - ⌨️ **Keyboard navigation** – Navigate and edit without touching the mouse
 - 🔀 **Multi-workspace** – Switch between projects via dropdown, auto-registers
   workspaces

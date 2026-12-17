@@ -1,13 +1,16 @@
 /**
  * Minimal app state store with subscription.
  */
-import { normalizeBoardFilters } from './data/board-filters.js';
+import { normalizeColumnSettings } from './data/board-columns.js';
+import { normalizeFilters, sameFilters } from './data/issue-filters.js';
+import { ISSUE_TYPES } from './utils/issue-type.js';
 import { debug } from './utils/logging.js';
 import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 
 /**
  * @import { StatusFilter } from './utils/status.js'
- * @import { BoardFilters } from './data/board-filters.js'
+ * @import { IssueFilters } from './data/issue-filters.js'
+ * @import { ColumnSetting } from './data/board-columns.js'
  */
 
 /**
@@ -15,11 +18,14 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  * `['ready']` or a subset of the stored statuses. An empty selection means
  * "all issues".
  *
- * @typedef {{ status: StatusFilter[], search: string, type: string }} Filters
+ * The status and the types only apply to the Issues view; the other filters are
+ * shared by every view.
+ *
+ * @typedef {{ status: StatusFilter[], type: string[] } & IssueFilters} Filters
  */
 
 /**
- * @typedef {'issues'|'epics'|'board'} ViewName
+ * @typedef {'for-you'|'issues'|'epics'|'board'} ViewName
  */
 
 /**
@@ -27,7 +33,10 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
- * @typedef {{ closed_filter: ClosedFilter } & BoardFilters} BoardState
+ * Column settings are kept per workspace path, because projects use different
+ * labels.
+ *
+ * @typedef {{ closed_filter: ClosedFilter, columns: Record<string, ColumnSetting[]> }} BoardState
  */
 
 /**
@@ -49,10 +58,31 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
+ * Read the selected types. An older version saved one type as a string.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+export function normalizeTypeFilters(value) {
+  const types = Array.isArray(value) ? value : [value];
+  return ISSUE_TYPES.filter((type) => types.includes(type));
+}
+
+/**
+ * Column settings for the open workspace.
+ *
+ * @param {Partial<AppState>} state
+ */
+export function columnSettingsOf(state) {
+  const path = state.workspace?.current?.path ?? '';
+  return normalizeColumnSettings(state.board?.columns?.[path]);
+}
+
+/**
  * Create a simple store for application state.
  *
- * @param {Partial<AppState>} [initial]
- * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, filters?: Partial<Filters>, workspace?: Partial<WorkspaceState> }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
+ * @param {Partial<Omit<AppState, 'filters'>> & { filters?: Partial<Filters> }} [initial]
+ * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, view?: ViewName, filters?: Partial<Filters>, board?: Partial<BoardState>, workspace?: Partial<WorkspaceState> }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
  */
 export function createStore(initial = {}) {
   const log = debug('state');
@@ -61,13 +91,12 @@ export function createStore(initial = {}) {
     selected_id: initial.selected_id ?? null,
     view: initial.view ?? 'issues',
     filters: {
+      ...normalizeFilters(initial.filters),
       status: normalizeStatusFilters(initial.filters?.status),
-      search: initial.filters?.search ?? '',
-      type:
-        typeof initial.filters?.type === 'string' ? initial.filters?.type : ''
+      type: normalizeTypeFilters(initial.filters?.type)
     },
     board: {
-      ...normalizeBoardFilters(initial.board),
+      columns: initial.board?.columns ?? {},
       closed_filter:
         initial.board?.closed_filter === '3' ||
         initial.board?.closed_filter === '7' ||
@@ -114,7 +143,11 @@ export function createStore(initial = {}) {
           status:
             patch.filters && 'status' in patch.filters
               ? normalizeStatusFilters(patch.filters.status)
-              : state.filters.status
+              : state.filters.status,
+          type:
+            patch.filters && 'type' in patch.filters
+              ? normalizeTypeFilters(patch.filters.type)
+              : state.filters.type
         },
         board: { ...state.board, ...(patch.board || {}) },
         workspace: {
@@ -136,12 +169,10 @@ export function createStore(initial = {}) {
         next.selected_id === state.selected_id &&
         next.view === state.view &&
         sameStatusFilters(next.filters.status, state.filters.status) &&
-        next.filters.search === state.filters.search &&
-        next.filters.type === state.filters.type &&
+        sameFilters(next.filters, state.filters) &&
+        next.filters.type.join() === state.filters.type.join() &&
         next.board.closed_filter === state.board.closed_filter &&
-        next.board.repo === state.board.repo &&
-        next.board.epic === state.board.epic &&
-        next.board.agent === state.board.agent &&
+        next.board.columns === state.board.columns &&
         !workspace_changed
       ) {
         return;

@@ -47,6 +47,7 @@ export type SubscriptionType =
   | 'status-blocked-issues'
   | 'ready-issues'
   | 'in-progress-issues'
+  | 'deferred-issues'
   | 'closed-issues'
   | 'issue-detail';
 

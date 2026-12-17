@@ -65,6 +65,7 @@ let REFRESH_DEBOUNCE_MS = 75;
 /**
  * @typedef {Object} MutationGate
  * @property {boolean} resolved
+ * @property {boolean} changed_again - Data changed while the refresh was running.
  * @property {(reason: 'watcher'|'timeout') => void} resolve
  * @property {ReturnType<typeof setTimeout>} timer
  */
@@ -84,6 +85,7 @@ let MUTATION_GATE = null;
 function triggerMutationRefreshOnce(timeout_ms = 500) {
   clearDetailCaches();
   if (MUTATION_GATE) {
+    noteChangeDuringRefresh(MUTATION_GATE);
     return;
   }
   /** @type {(r: 'watcher'|'timeout') => void} */
@@ -93,6 +95,7 @@ function triggerMutationRefreshOnce(timeout_ms = 500) {
   });
   MUTATION_GATE = {
     resolved: false,
+    changed_again: false,
     resolve: (reason) => {
       if (!MUTATION_GATE || MUTATION_GATE.resolved) {
         return;
@@ -129,9 +132,25 @@ function triggerMutationRefreshOnce(timeout_ms = 500) {
       } catch {
         // ignore
       }
+      const changed_again = MUTATION_GATE?.changed_again;
       MUTATION_GATE = null;
+      if (changed_again) {
+        scheduleListRefresh();
+      }
     }
   });
+}
+
+/**
+ * Remember a change that arrives while the lists are being read. Those reads
+ * may have started before the change, so the lists have to be read once more.
+ *
+ * @param {MutationGate} gate
+ */
+function noteChangeDuringRefresh(gate) {
+  if (gate.resolved) {
+    gate.changed_again = true;
+  }
 }
 
 /**
@@ -190,6 +209,7 @@ async function refreshAllActiveListSubscriptions() {
 export function scheduleListRefresh() {
   // Suppress watcher-driven refreshes during an active mutation gate; resolve gate once
   if (MUTATION_GATE) {
+    noteChangeDuringRefresh(MUTATION_GATE);
     try {
       MUTATION_GATE.resolve('watcher');
     } catch {
@@ -345,6 +365,23 @@ function ensureSubs(ws) {
     SUBS.set(ws, s);
   }
   return s;
+}
+
+/**
+ * Stop sending a list to a socket, unless another client id on that socket
+ * still shows the same list.
+ *
+ * @param {WebSocket} ws
+ * @param {{ key: string, spec: { type: string, params?: Record<string, string | number | boolean> } } | null | undefined} sub
+ */
+function detachIfUnused(ws, sub) {
+  if (!sub) {
+    return;
+  }
+  const others = [...ensureSubs(ws).list_subs.values()];
+  if (!others.some(({ key }) => key === sub.key)) {
+    registry.detach(sub.spec, ws);
+  }
 }
 
 /**
@@ -714,6 +751,17 @@ export function attachWsServer(http_server, options = {}) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {value is string[]}
+ */
+function isLabelList(value) {
+  return (
+    Array.isArray(value) &&
+    value.every((it) => typeof it === 'string' && it.trim().length > 0)
+  );
+}
+
+/**
  * `bd show` answers with a list, also for one issue.
  *
  * @param {unknown} shown
@@ -831,8 +879,10 @@ export async function handleMessage(ws, data) {
       }
 
       const s = ensureSubs(ws);
+      const replaced = s.list_subs?.get(client_id);
       const { key: attached_key } = registry.attach(spec, ws);
       s.list_subs?.set(client_id, { key: attached_key, spec });
+      detachIfUnused(ws, replaced);
 
       try {
         await registry.withKeyLock(attached_key, async () => {
@@ -850,11 +900,7 @@ export async function handleMessage(ws, data) {
       } catch (err) {
         log('subscribe-list snapshot error for %s: %o', attached_key, err);
         s.list_subs?.delete(client_id);
-        try {
-          registry.detach(spec, ws);
-        } catch {
-          // ignore detach errors
-        }
+        detachIfUnused(ws, { key: attached_key, spec });
         replyWithError('bd_error', 'Failed to publish snapshot', { key });
         return;
       }
@@ -883,20 +929,13 @@ export async function handleMessage(ws, data) {
     }
     const s = ensureSubs(ws);
     const sub = s.list_subs?.get(client_id) || null;
-    let removed = false;
-    if (sub) {
-      try {
-        removed = registry.detach(sub.spec, ws);
-      } catch {
-        removed = false;
-      }
-      s.list_subs?.delete(client_id);
-    }
+    s.list_subs?.delete(client_id);
+    detachIfUnused(ws, sub);
     ws.send(
       JSON.stringify(
         makeOk(req, {
           id: client_id,
-          unsubscribed: removed
+          unsubscribed: sub !== null
         })
       )
     );
@@ -1001,6 +1040,58 @@ export async function handleMessage(ws, data) {
     } catch {
       // ignore
     }
+    return;
+  }
+
+  // move-issue: payload { id: string, status: SettableStatus, add_labels: string[], remove_labels: string[] }
+  if (req.type === 'move-issue') {
+    const { id, status, add_labels, remove_labels } = /** @type {any} */ (
+      req.payload || {}
+    );
+    if (
+      typeof id !== 'string' ||
+      id.length === 0 ||
+      typeof status !== 'string' ||
+      !isSettableStatus(status) ||
+      !isLabelList(add_labels) ||
+      !isLabelList(remove_labels)
+    ) {
+      ws.send(
+        JSON.stringify(
+          makeError(
+            req,
+            'bad_request',
+            'payload requires { id: string, status: string, add_labels: string[], remove_labels: string[] }'
+          )
+        )
+      );
+      return;
+    }
+    clearDetailCaches();
+    // Deferring can also set a date, and until then bd keeps the issue out of
+    // its ready list, whatever its status is.
+    const defer_args = status === 'deferred' ? [] : ['--defer', ''];
+    // One command, so an issue is never left with only half of the change.
+    const res = await runBd(
+      [
+        'update',
+        id,
+        '--status',
+        status,
+        ...defer_args,
+        ...add_labels.flatMap((label) => ['--add-label', label]),
+        ...remove_labels.flatMap((label) => ['--remove-label', label])
+      ],
+      bd_options
+    );
+    if (res.code !== 0) {
+      ws.send(
+        JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
+      );
+      return;
+    }
+    ws.send(JSON.stringify(makeOk(req, { id })));
+    triggerMutationRefreshOnce();
     return;
   }
 
@@ -1174,9 +1265,27 @@ export async function handleMessage(ws, data) {
   // create-issue
   if (req.type === 'create-issue') {
     log('create-issue');
-    const { title, type, priority, description } = /** @type {any} */ (
-      req.payload || {}
-    );
+    const {
+      title,
+      type,
+      priority,
+      description,
+      status = 'open',
+      labels = [],
+      parent = ''
+    } = /** @type {any} */ (req.payload || {});
+    if (
+      !isSettableStatus(status) ||
+      !isLabelList(labels) ||
+      typeof parent !== 'string'
+    ) {
+      ws.send(
+        JSON.stringify(
+          makeError(req, 'bad_request', 'invalid status, labels or parent')
+        )
+      );
+      return;
+    }
     if (typeof title !== 'string' || title.length === 0) {
       ws.send(
         JSON.stringify(
@@ -1189,7 +1298,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const args = ['create', title];
+    const args = ['create', `--title=${title}`];
     if (
       typeof type === 'string' &&
       (type === 'bug' ||
@@ -1206,6 +1315,14 @@ export async function handleMessage(ws, data) {
     if (typeof description === 'string' && description.length > 0) {
       args.push('-d', description);
     }
+    if (labels.length > 0) {
+      args.push('-l', labels.join(','));
+    }
+    if (parent.length > 0) {
+      // The form shows the labels, so do not add others behind its back.
+      args.push('--parent', parent, '--no-inherit-labels');
+    }
+    args.push('--silent');
     clearDetailCaches();
     const res = await runBd(args, bd_options);
     if (res.code !== 0) {
@@ -1214,8 +1331,23 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    // Reply with a minimal ack
-    ws.send(JSON.stringify(makeOk(req, { created: true })));
+    const id =
+      String(res.stdout || '')
+        .trim()
+        .split('\n')
+        .at(-1) ?? '';
+    let warning = '';
+    if (status !== 'open' && id.length > 0) {
+      // `bd create` has no status, so this needs a second command.
+      const updated = await runBd(
+        ['update', id, '--status', status],
+        bd_options
+      );
+      if (updated.code !== 0) {
+        warning = `Created ${id}, but its status is still open: ${updated.stderr || 'bd failed'}`;
+      }
+    }
+    ws.send(JSON.stringify(makeOk(req, { created: true, id, warning })));
     // Refresh active subscriptions once (watcher or timeout)
     try {
       triggerMutationRefreshOnce();

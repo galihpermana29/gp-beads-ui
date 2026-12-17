@@ -85,18 +85,34 @@ Common message types (mutations only; list reads removed):
   `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
   (the human-settable statuses; `pinned` and `hooked` are bd's to manage and are
   rejected)
+- `move-issue` payload:
+  `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed', add_labels: string[], remove_labels: string[] }`
+  (one `bd update`, so an issue never ends up with only half of the change)
 - `edit-text` payload:
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
 - `dep-add` payload: `{ a: string, b: string, view_id?: string }`
 - `dep-remove` payload: `{ a: string, b: string, view_id?: string }`
 - `create-issue` payload:
-  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string }`
+  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string, status?: string, labels?: string[], parent?: string }`,
+  replies with `{ created: true, id: string, warning: string }`
 
 Removed in v2:
 
 - `list-issues`, `epic-status`, `subscribe-updates` and the legacy
   `issues-changed` event.
+
+## Views
+
+- **For you** lists what waits for a person: the labels `ready-for-human` and
+  `needs-triage`, and closed issues with `needs-follow-up`.
+- **Board columns** (`app/data/board-columns.js`) are not statuses. An open
+  issue that nothing blocks goes to Triage, For you or For agent by its label,
+  and to Ready without one. Which columns are shown, and in which order, is
+  saved per workspace in the browser.
+- **Filters** (`app/data/issue-filters.js`) are shared by every view and are
+  part of the address, so a link shows the same issues.
+- **Lists per view** are in `app/data/view-subscriptions.js`.
 
 ## UI → bd Command Mapping
 
@@ -109,7 +125,12 @@ Removed in v2:
 - Edit acceptance: `bd update <id> --acceptance-criteria <text>`
 - Link dependency: `bd dep add <a> <b>` (a depends on b)
 - Unlink dependency: `bd dep remove <a> <b>`
-- Create issue: `bd create "title" -t <type> -p <prio> -d "desc"`
+- Move issue on the board:
+  `bd update <id> --status <status> --defer "" --add-label <l> --remove-label <l>`
+  (the defer date stays when the new status is `deferred`)
+- Create issue:
+  `bd create --title=<title> -t <type> -p <prio> -d <desc> -l <labels> --parent <id> --no-inherit-labels --silent`,
+  then `bd update <id> --status <status>` when the status is not `open`
 
 Rationale
 

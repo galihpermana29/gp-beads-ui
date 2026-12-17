@@ -155,8 +155,10 @@ export function createIssueRowRenderer(options) {
       data-issue-id=${it.id}
       @click=${makeRowClick(it.id)}
     >
-      <td role="gridcell" class="mono">${createIssueIdRenderer(it.id)}</td>
-      <td role="gridcell">
+      <td role="gridcell" class="mono col-id">
+        ${createIssueIdRenderer(it.id)}
+      </td>
+      <td role="gridcell" class="col-type">
         <select
           class="badge-select badge--type type-badge--${cur_type || 'neutral'}"
           .value=${cur_type}
@@ -170,8 +172,10 @@ export function createIssueRowRenderer(options) {
           )}
         </select>
       </td>
-      <td role="gridcell">${editableText(it.id, 'title', it.title || '')}</td>
-      <td role="gridcell">
+      <td role="gridcell" class="col-title">
+        ${editableText(it.id, 'title', it.title || '')}
+      </td>
+      <td role="gridcell" class="col-status">
         <select
           class="badge-select badge--status is-${cur_status}"
           .value=${cur_status}
@@ -192,10 +196,10 @@ export function createIssueRowRenderer(options) {
           )}
         </select>
       </td>
-      <td role="gridcell">
+      <td role="gridcell" class="col-assignee">
         ${editableText(it.id, 'assignee', it.assignee || '', 'Unassigned')}
       </td>
-      <td role="gridcell" class="priority-cell">
+      <td role="gridcell" class="priority-cell col-priority">
         ${priorityIcon(Number(cur_prio))}
         <select
           class="badge-select badge--priority ${'is-p' + cur_prio}"

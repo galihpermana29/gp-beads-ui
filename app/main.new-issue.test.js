@@ -16,10 +16,6 @@ if (typeof HTMLDialogElement !== 'undefined') {
 
 // Capture calls and provide simple responses
 const calls = /** @type {Array<{ type: string, payload: any }>} */ ([]);
-const issues = [
-  { id: 'UI-10', title: 'Existing', status: 'open', priority: 2 },
-  { id: 'UI-200', title: 'Create me', status: 'open', priority: 1 }
-];
 vi.mock('./ws.js', () => ({
   createWsClient: () => ({
     /**
@@ -28,18 +24,11 @@ vi.mock('./ws.js', () => ({
      */
     async send(type, payload) {
       // Record only mutation-related calls; list reads are push-only now
-      if (type === 'create-issue' || type === 'label-add') {
+      if (type === 'create-issue') {
         calls.push({ type, payload });
       }
-      if (type === 'list-issues') {
-        // Provide data for legacy id-discovery path; do not record
-        return issues;
-      }
       if (type === 'create-issue') {
-        return { created: true };
-      }
-      if (type === 'label-add') {
-        return issues[1];
+        return { created: true, id: 'UI-200', warning: '' };
       }
       return null;
     },
@@ -128,10 +117,13 @@ describe('UI-106 new issue flow', () => {
     await Promise.resolve();
     await new Promise((r) => setTimeout(r, 0));
 
-    // Expect create call and label-add
-    const types = calls.map((c) => c.type);
-    expect(types).toContain('create-issue');
-    expect(types).toContain('label-add');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].payload).toMatchObject({
+      title: 'Create me',
+      status: 'open',
+      labels: ['alpha', 'beta'],
+      parent: ''
+    });
 
     // Details dialog opened for created id
     const details = /** @type {HTMLDialogElement} */ (

@@ -53,6 +53,18 @@ export function mapSubscriptionToBdArgs(spec) {
         '0'
       ];
     }
+    case 'deferred-issues': {
+      // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
+      return [
+        'list',
+        '--json',
+        '--tree=false',
+        '--status',
+        'deferred',
+        '--limit',
+        '0'
+      ];
+    }
     case 'closed-issues': {
       return [
         'list',

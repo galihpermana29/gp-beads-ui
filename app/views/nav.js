@@ -1,12 +1,15 @@
+/**
+ * @import { ViewName } from '../state.js'
+ */
 import { html, render } from 'lit-html';
 import { debug } from '../utils/logging.js';
 
 /**
- * Render the top navigation with three tabs and handle route changes.
+ * Render the top navigation with tabs and handle route changes.
  *
  * @param {HTMLElement} mount_element
  * @param {{ getState: () => any, subscribe: (fn: (s: any) => void) => () => void }} store
- * @param {{ gotoView: (v: 'issues'|'epics'|'board') => void }} router
+ * @param {{ gotoView: (v: ViewName) => void }} router
  */
 export function createTopNav(mount_element, store, router) {
   const log = debug('views:nav');
@@ -14,7 +17,7 @@ export function createTopNav(mount_element, store, router) {
   let unsubscribe = null;
 
   /**
-   * @param {'issues'|'epics'|'board'} view
+   * @param {ViewName} view
    * @returns {(ev: MouseEvent) => void}
    */
   function onClick(view) {
@@ -30,6 +33,12 @@ export function createTopNav(mount_element, store, router) {
     const active = s.view || 'issues';
     return html`
       <nav class="header-nav" aria-label="Primary">
+        <a
+          href="#/for-you"
+          class="tab ${active === 'for-you' ? 'active' : ''}"
+          @click=${onClick('for-you')}
+          >For you</a
+        >
         <a
           href="#/issues"
           class="tab ${active === 'issues' ? 'active' : ''}"

@@ -126,6 +126,13 @@ Docs
 
 ## Notes
 
+Update of 2026-12-17: the lists of each view are in
+`app/data/view-subscriptions.js`, which replaces `computeIssuesSpec()` and the
+wiring in `app/main.js`. New client ids are `tab:for-you:open|closed`,
+`tab:epics:open|closed` and `tab:board:deferred|status-blocked`. The children of
+an epic come from `tab:epics:open|closed`; `detail:{id}` is only used until
+those lists have arrived.
+
 - Client ids used in this repo today:
   - `tab:issues` for the Issues view
   - `tab:board:ready|in-progress|closed|blocked` for Board columns

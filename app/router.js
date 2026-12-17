@@ -1,8 +1,12 @@
-import { issueHashFor } from './utils/issue-url.js';
+/**
+ * @import { ViewName } from './state.js'
+ */
+import { filtersFromParams } from './data/issue-filters.js';
+import { VIEW_NAMES, issueHashFor, viewHashFor } from './utils/issue-url.js';
 import { debug } from './utils/logging.js';
 
 /**
- * Hash-based router for tabs (issues/epics/board) and deep-linked issue ids.
+ * Hash-based router for tabs and deep-linked issue ids.
  */
 
 /**
@@ -35,25 +39,31 @@ export function parseHash(hash) {
  * Parse the current view from hash.
  *
  * @param {string} hash
- * @returns {'issues'|'epics'|'board'}
+ * @returns {ViewName}
  */
 export function parseView(hash) {
-  const h = String(hash || '');
-  if (/^#\/epics(\b|\/|$)/.test(h)) {
-    return 'epics';
-  }
-  if (/^#\/board(\b|\/|$)/.test(h)) {
-    return 'board';
-  }
-  // Default to issues (also covers #/issues and unknown/empty)
-  return 'issues';
+  const name = /^#\/([a-z-]+)/.exec(String(hash || ''))?.[1];
+  // Default to issues (also covers unknown/empty)
+  return VIEW_NAMES.find((view) => view === name) ?? 'issues';
 }
 
 /**
- * @param {{ getState: () => any, setState: (patch: any) => void }} store
+ * Filters in the hash, or null when it has none.
+ *
+ * @param {string} hash
+ */
+export function parseFilters(hash) {
+  const query = String(hash || '').split('?')[1] ?? '';
+  return filtersFromParams(new URLSearchParams(query));
+}
+
+/**
+ * @param {{ getState: () => any, setState: (patch: any) => void, subscribe: (fn: () => void) => () => void }} store
  */
 export function createHashRouter(store) {
   const log = debug('router');
+  /** @type {(() => void) | null} */
+  let unsubscribe = null;
   /** @type {(ev?: HashChangeEvent) => any} */
   const onHashChange = () => {
     const hash = window.location.hash || '';
@@ -72,15 +82,36 @@ export function createHashRouter(store) {
     const id = parseHash(hash);
     const view = parseView(hash);
     log('hash change → view=%s id=%s', view, id);
-    store.setState({ selected_id: id, view });
+    const filters = parseFilters(hash);
+    // A link without filters leaves the current ones alone.
+    store.setState({ selected_id: id, view, ...(filters ? { filters } : {}) });
   };
+
+  /**
+   * Keep the address in step with the filters, without a step in the history
+   * for every letter that is typed.
+   */
+  function syncAddress() {
+    const { view, selected_id, filters } = store.getState();
+    const next = viewHashFor(view, selected_id, filters);
+    if (
+      parseView(window.location.hash) === view &&
+      parseHash(window.location.hash) === selected_id &&
+      window.location.hash !== next
+    ) {
+      window.history.replaceState(null, '', next);
+    }
+  }
 
   return {
     start() {
       window.addEventListener('hashchange', onHashChange);
       onHashChange();
+      syncAddress();
+      unsubscribe = store.subscribe(syncAddress);
     },
     stop() {
+      unsubscribe?.();
       window.removeEventListener('hashchange', onHashChange);
     },
     /**
@@ -90,7 +121,7 @@ export function createHashRouter(store) {
       // Keep current view in hash and append issue param via helper
       const s = store.getState ? store.getState() : { view: 'issues' };
       const view = s.view || 'issues';
-      const next = issueHashFor(view, id);
+      const next = issueHashFor(view, id, s.filters);
       log('goto issue %s (view=%s)', id, view);
       if (window.location.hash !== next) {
         window.location.hash = next;
@@ -102,15 +133,12 @@ export function createHashRouter(store) {
     /**
      * Navigate to a top-level view.
      *
-     * @param {'issues'|'epics'|'board'} view
-     */
-    /**
-     * @param {'issues'|'epics'|'board'} view
+     * @param {ViewName} view
      */
     gotoView(view) {
       const s = store.getState ? store.getState() : { selected_id: null };
       const id = s.selected_id;
-      const next = id ? issueHashFor(view, id) : `#/${view}`;
+      const next = viewHashFor(view, id, s.filters);
       log('goto view %s (id=%s)', view, id || '');
       if (window.location.hash !== next) {
         window.location.hash = next;

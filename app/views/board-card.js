@@ -1,9 +1,9 @@
 /**
- * @import { IssueLite } from './board.js'
+ * @import { IssueLite } from '../data/list-selectors.js'
  */
 import { html, nothing } from 'lit-html';
 import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
-import { isReadyForAgent, reposOf } from '../utils/issue-labels.js';
+import { AGENT_LABEL, hasLabel, reposOf } from '../utils/issue-labels.js';
 import { typeLabel } from '../utils/issue-type.js';
 import { priorityIcon } from '../utils/priority-icon.js';
 
@@ -18,7 +18,7 @@ export function boardCardContent(issue, context) {
   const type = issue.issue_type || 'task';
   const repos = reposOf(issue).join(', ');
   // A closed issue can keep the label, but no agent will pick it up.
-  const is_for_agent = isReadyForAgent(issue) && !issue.closed_at;
+  const is_for_agent = hasLabel(issue, AGENT_LABEL) && !issue.closed_at;
   return html`
     <div class="board-card__top">
       ${createIssueIdRenderer(issue.id, { class_name: 'board-card__id' })}
