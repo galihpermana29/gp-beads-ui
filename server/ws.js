@@ -465,10 +465,15 @@ async function refreshAndPublish(spec) {
   await registry.withKeyLock(key, async () => {
     const is_detail = String(spec.type) === 'issue-detail';
     const detail_cache_generation = DETAIL_CACHE_GENERATION;
+    const root_dir = CURRENT_WORKSPACE?.root_dir;
     const res = await fetchListForSubscription(spec, {
-      cwd: CURRENT_WORKSPACE?.root_dir,
+      cwd: root_dir,
       priority: is_detail ? 'interactive' : 'background'
     });
+    if (root_dir !== CURRENT_WORKSPACE?.root_dir) {
+      // These issues belong to the workspace that was open before.
+      return;
+    }
     if (!res.ok) {
       log('refresh failed for %s: %s %o', key, res.error.message, res.error);
       return;
@@ -794,57 +799,74 @@ export async function handleMessage(ws, data) {
       ws.send(JSON.stringify(makeError(req, code, message, details)));
     };
 
-    /** @type {FetchListResult | null} */
-    let initial = null;
-    try {
-      initial = await fetchInitialListForSubscription(spec);
-    } catch (err) {
-      log('subscribe-list snapshot error for %s: %o', key, err);
-      const message =
-        (err && /** @type {any} */ (err).message) || 'Failed to load list';
-      replyWithError('bd_error', String(message), { key });
-      return;
-    }
-
-    if (!initial.ok) {
-      log(
-        'initial snapshot failed for %s: %s %o',
-        key,
-        initial.error.message,
-        initial.error
-      );
-      const details = { ...(initial.error.details || {}), key };
-      replyWithError(initial.error.code, initial.error.message, details);
-      return;
-    }
-
-    const s = ensureSubs(ws);
-    const { key: attached_key } = registry.attach(spec, ws);
-    s.list_subs?.set(client_id, { key: attached_key, spec });
-
-    try {
-      await registry.withKeyLock(attached_key, async () => {
-        const items = applyClosedIssuesFilter(
-          spec,
-          initial ? initial.items : []
-        );
-        void registry.applyItems(attached_key, items);
-        emitSubscriptionSnapshot(ws, client_id, attached_key, items);
-      });
-    } catch (err) {
-      log('subscribe-list snapshot error for %s: %o', attached_key, err);
-      s.list_subs?.delete(client_id);
+    // Again when another workspace was opened while the list was loading.
+    for (;;) {
+      const root_dir = CURRENT_WORKSPACE?.root_dir;
+      let is_outdated = false;
+      /** @type {FetchListResult | null} */
+      let initial = null;
       try {
-        registry.detach(spec, ws);
-      } catch {
-        // ignore detach errors
+        initial = await fetchInitialListForSubscription(spec);
+      } catch (err) {
+        log('subscribe-list snapshot error for %s: %o', key, err);
+        const message =
+          (err && /** @type {any} */ (err).message) || 'Failed to load list';
+        replyWithError('bd_error', String(message), { key });
+        return;
       }
-      replyWithError('bd_error', 'Failed to publish snapshot', { key });
+      if (root_dir !== CURRENT_WORKSPACE?.root_dir) {
+        continue;
+      }
+
+      if (!initial.ok) {
+        log(
+          'initial snapshot failed for %s: %s %o',
+          key,
+          initial.error.message,
+          initial.error
+        );
+        const details = { ...(initial.error.details || {}), key };
+        replyWithError(initial.error.code, initial.error.message, details);
+        return;
+      }
+
+      const s = ensureSubs(ws);
+      const { key: attached_key } = registry.attach(spec, ws);
+      s.list_subs?.set(client_id, { key: attached_key, spec });
+
+      try {
+        await registry.withKeyLock(attached_key, async () => {
+          if (root_dir !== CURRENT_WORKSPACE?.root_dir) {
+            is_outdated = true;
+            return;
+          }
+          const items = applyClosedIssuesFilter(
+            spec,
+            initial ? initial.items : []
+          );
+          void registry.applyItems(attached_key, items);
+          emitSubscriptionSnapshot(ws, client_id, attached_key, items);
+        });
+      } catch (err) {
+        log('subscribe-list snapshot error for %s: %o', attached_key, err);
+        s.list_subs?.delete(client_id);
+        try {
+          registry.detach(spec, ws);
+        } catch {
+          // ignore detach errors
+        }
+        replyWithError('bd_error', 'Failed to publish snapshot', { key });
+        return;
+      }
+
+      if (is_outdated) {
+        continue;
+      }
+      ws.send(
+        JSON.stringify(makeOk(req, { id: client_id, key: attached_key }))
+      );
       return;
     }
-
-    ws.send(JSON.stringify(makeOk(req, { id: client_id, key: attached_key })));
-    return;
   }
 
   // unsubscribe-list: payload { id: string }
