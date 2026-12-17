@@ -1,7 +1,21 @@
 import { readFile } from 'node:fs/promises';
 import { enableAllDebug } from '../logging.js';
+import { handleAttach } from './attach.js';
 import { handleRestart, handleStart, handleStop } from './commands.js';
+import { handleImportAsana } from './import-asana.js';
+import { handleSync } from './sync.js';
 import { printUsage } from './usage.js';
+
+/**
+ * Commands that parse their own arguments.
+ *
+ * @type {Record<string, (args: string[]) => Promise<number>>}
+ */
+const TOOL_COMMANDS = {
+  attach: handleAttach,
+  'import-asana': handleImportAsana,
+  sync: handleSync
+};
 
 /**
  * Parse argv into a command token, flags, and options.
@@ -83,6 +97,18 @@ async function loadVersion() {
  * @returns {Promise<number>}
  */
 export async function main(args) {
+  const tool_command = Object.hasOwn(TOOL_COMMANDS, args[0])
+    ? TOOL_COMMANDS[args[0]]
+    : null;
+  if (tool_command) {
+    try {
+      return await tool_command(args.slice(1));
+    } catch (err) {
+      console.error(`bdui ${args[0]}: ${/** @type {Error} */ (err).message}`);
+      return 1;
+    }
+  }
+
   const { command, flags, options } = parseArgs(args);
 
   const is_debug = flags.includes('debug');

@@ -162,8 +162,8 @@ Notes
 ## Error Model and Versioning
 
 - Error object: `{ code: string, message: string, details?: any }`
-- Common codes: `bad_request`, `not_found`, `bd_error`, `unknown_type`,
-  `bad_json`
+- Common codes: `bad_request`, `forbidden`, `not_found`, `bd_error`,
+  `unknown_type`, `bad_json`
 
 ## Security and Local Boundaries
 
@@ -171,6 +171,19 @@ Notes
 - Basic input validation at the WS boundary; unknown or malformed messages
   produce structured errors.
 - No shell usage; `spawn` with args only; environment opt‑in via `BD_BIN`.
+
+## Images and Sync
+
+- `GET /attachments/*` serves images of issues, and `POST /api/images` adds one.
+  Files live outside the database, in
+  `attachments/<database>/<issue id>/<source>/`.
+- `bdui sync` exchanges databases and attachments with another computer, see
+  `server/sync/`. It only runs when there is a config file outside this
+  repository.
+- `GET /api/sync-status` is polled by the header every 30 seconds, because the
+  sync is a separate process that cannot push over the WebSocket.
+- The open workspace is shared by all browsers of a server. When one browser
+  switches, the others get `workspace-changed` and follow.
 
 ## Watcher Design
 

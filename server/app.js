@@ -5,9 +5,19 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  getLockedWorkspaces,
+  isAllowedHost,
+  isLoopbackHost,
+  requireSameOrigin
+} from './access.js';
+import { createAttachmentsHandler } from './attachments.js';
+import { createImageUploadHandlers } from './image-upload.js';
+import {
   getAvailableWorkspaces,
   registerWorkspace
 } from './registry-watcher.js';
+import { getWorkspaceSyncStatus } from './sync/status.js';
+import { getCurrentWorkspaceDir } from './ws.js';
 
 /**
  * Create and configure the Express application.
@@ -31,6 +41,33 @@ export function createApp(config) {
     res.status(200).send({ ok: true });
   });
 
+  const is_loopback = isLoopbackHost(config.host);
+  app.use((req, res, next) => {
+    if (!isAllowedHost(req.hostname, is_loopback)) {
+      res.status(403).type('text/plain').send('Forbidden');
+      return;
+    }
+    next();
+  });
+
+  const getWorkspaceDir = () => getCurrentWorkspaceDir() ?? config.root_dir;
+
+  // Before the JSON parser, because the body is the image itself.
+  app.post(
+    '/api/images',
+    requireSameOrigin,
+    ...createImageUploadHandlers({
+      root_dir: config.root_dir,
+      getWorkspaceDir
+    })
+  );
+
+  // When this workspace was last in sync with the other computer
+  app.get('/api/sync-status', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, sync: getWorkspaceSyncStatus(getWorkspaceDir()) });
+  });
+
   // Enable JSON body parsing for API endpoints
   app.use(express.json());
 
@@ -40,7 +77,11 @@ export function createApp(config) {
    * @param {Request} req
    * @param {Response} res
    */
-  app.post('/api/register-workspace', (req, res) => {
+  app.post('/api/register-workspace', requireSameOrigin, (req, res) => {
+    if (getLockedWorkspaces()) {
+      res.status(403).json({ ok: false, error: 'Workspaces are locked' });
+      return;
+    }
     const { path: workspace_path, database } = req.body || {};
     if (!workspace_path || typeof workspace_path !== 'string') {
       res.status(400).json({ ok: false, error: 'Missing or invalid path' });
@@ -59,6 +100,9 @@ export function createApp(config) {
     const workspaces = getAvailableWorkspaces();
     res.status(200).json({ ok: true, workspaces });
   });
+
+  // Images that issues show
+  app.get('/attachments/*file_path', createAttachmentsHandler(config));
 
   if (
     !fs.statSync(path.resolve(config.app_dir, 'main.bundle.js'), {

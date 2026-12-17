@@ -18,6 +18,8 @@ export default defineConfig({
           setupFiles: ['test/setup-vitest.js'],
           include: ['app/**/*.test.js'],
           environment: 'jsdom',
+          // Since Node 25 its own `localStorage` hides the one from jsdom.
+          execArgv: ['--no-experimental-webstorage'],
           restoreMocks: true
         }
       }

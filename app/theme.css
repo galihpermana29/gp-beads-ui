@@ -810,6 +810,21 @@ button:disabled {
   }
   img {
     max-width: 100%;
+    height: auto;
+    border-radius: var(--radius);
+
+    &[role='button'] {
+      cursor: zoom-in;
+    }
+  }
+  .md-missing-image {
+    display: inline-block;
+    padding: 6px 10px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    color: var(--muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -1116,4 +1131,137 @@ button:disabled {
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* Image viewer, on top of everything */
+#image-viewer {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-bg);
+  color: var(--fg);
+
+  &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+}
+.image-viewer__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: var(--header-height);
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.image-viewer__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-viewer__zoom[aria-pressed='true'] {
+  background: var(--hover);
+}
+.image-viewer__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+
+  img {
+    max-width: 100%;
+    max-height: 100%;
+    /* Unlike centering on the parent, this keeps every edge reachable. */
+    margin: auto;
+    object-fit: contain;
+  }
+}
+.can-zoom .image-viewer__body img {
+  cursor: zoom-in;
+}
+.is-actual-size .image-viewer__body img {
+  flex: none;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+/* Sync with the other computer */
+.header-sync {
+  min-width: 0;
+}
+.sync-status {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.is-stale {
+    color: light-dark(#8a5a00, #e0b05c);
+  }
+  &.is-problem {
+    color: light-dark(#b3261e, #ff8a80);
+    font-weight: 600;
+  }
+}
+.new-issue__add-image {
+  grid-column: 2;
+  justify-self: start;
+}
+
+/* Phones: the header gets a second row for the tabs. */
+@media (max-width: 640px) {
+  html[data-theme] {
+    --header-height: 89px;
+  }
+  .app-header {
+    position: sticky;
+    align-items: start;
+    padding: 10px 16px 0;
+  }
+  .header-left {
+    flex: 1;
+    height: 28px;
+  }
+  .header-nav#top-nav {
+    position: absolute;
+    bottom: 6px;
+    left: 6px;
+  }
+  .header-actions {
+    flex: none;
+    gap: 10px;
+  }
+  .header-sync {
+    position: absolute;
+    right: 16px;
+    bottom: 11px;
+    max-width: 45vw;
+  }
+  #new-issue-btn {
+    white-space: nowrap;
+  }
+  /* iOS zooms in on a field with smaller text, and stays zoomed in. */
+  input[type='text'],
+  input[type='search'],
+  select,
+  textarea,
+  #detail-root .text-section textarea {
+    font-size: 16px;
+  }
 }

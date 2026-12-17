@@ -1,0 +1,10 @@
+.beads
+.git
+*.md
+!README.md
+Dockerfile
+app/main.bundle.js
+app/main.bundle.js.map
+coverage
+media
+node_modules

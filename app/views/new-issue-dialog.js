@@ -1,3 +1,11 @@
+import {
+  acceptFileDrag,
+  getImageFiles,
+  insertBlock,
+  pickImages,
+  replaceKeepingCursor,
+  uploadImages
+} from '../utils/image-upload.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { priority_levels } from '../utils/priority.js';
 
@@ -40,6 +48,7 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
 
           <label for="new-description">Description</label>
           <textarea id="new-description" name="description" rows="6" placeholder="Optional markdown description"></textarea>
+          <button type="button" id="btn-add-image" class="new-issue__add-image">Add image</button>
 
           <div aria-live="polite" role="status" class="new-issue__error" id="new-issue-error"></div>
 
@@ -83,6 +92,9 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
   );
   const btn_close = /** @type {HTMLButtonElement} */ (
     dialog.querySelector('.new-issue__close')
+  );
+  const btn_add_image = /** @type {HTMLButtonElement} */ (
+    dialog.querySelector('#btn-add-image')
   );
 
   // Populate selects
@@ -134,7 +146,65 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
     input_description.disabled = is_busy;
     btn_cancel.disabled = is_busy;
     btn_create.disabled = is_busy;
+    btn_add_image.disabled = is_busy;
     btn_create.textContent = is_busy ? 'Creating…' : 'Create';
+  }
+
+  /**
+   * @param {File[]} files
+   */
+  function addImages(files) {
+    void uploadImages(files, '', {
+      key: input_description,
+      insert(text) {
+        const result = insertBlock(
+          input_description.value,
+          input_description.selectionStart,
+          text
+        );
+        input_description.value = result.text;
+        input_description.setSelectionRange(result.cursor, result.cursor);
+      },
+      replace(from, to) {
+        const result = replaceKeepingCursor(
+          input_description.value,
+          input_description.selectionStart,
+          from,
+          to
+        );
+        input_description.value = result.text;
+        input_description.setSelectionRange(result.cursor, result.cursor);
+      },
+      onBusy(is_uploading) {
+        btn_create.disabled = is_uploading;
+        btn_create.textContent = is_uploading ? 'Uploading…' : 'Create';
+      }
+    });
+  }
+
+  /**
+   * @param {ClipboardEvent | DragEvent} ev
+   */
+  function onFiles(ev) {
+    const files = getImageFiles(
+      'clipboardData' in ev ? ev.clipboardData : ev.dataTransfer
+    );
+    if (files) {
+      ev.preventDefault();
+      addImages(files);
+    }
+  }
+
+  /** Workspace that was open when this form was opened. */
+  let opened_in = '';
+
+  /**
+   * Path of the workspace that is open right now.
+   *
+   * @returns {string}
+   */
+  function getWorkspacePath() {
+    return store?.getState().workspace?.current?.path ?? '';
   }
 
   function clearError() {
@@ -195,6 +265,9 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
    * @returns {Promise<void>}
    */
   async function createNow() {
+    if (btn_create.disabled) {
+      return;
+    }
     clearError();
     const title = String(input_title.value || '').trim();
     if (title.length === 0) {
@@ -225,6 +298,13 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
     }
     if (desc.length > 0) {
       payload.description = desc;
+    }
+
+    if (getWorkspacePath() !== opened_in) {
+      setError(
+        'Another browser opened a different workspace. Copy your text, switch back, and create the issue there.'
+      );
+      return;
     }
 
     setBusy(true);
@@ -303,6 +383,10 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
   });
   btn_close.addEventListener('click', () => requestClose());
   btn_cancel.addEventListener('click', () => requestClose());
+  btn_add_image.addEventListener('click', () => pickImages(addImages));
+  input_description.addEventListener('paste', onFiles);
+  input_description.addEventListener('dragover', acceptFileDrag);
+  input_description.addEventListener('drop', onFiles);
   dialog.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
@@ -318,6 +402,7 @@ export function createNewIssueDialog(mount_element, sendFn, router, store) {
     open() {
       form.reset();
       clearError();
+      opened_in = getWorkspacePath();
       loadDefaults();
       try {
         if ('showModal' in dialog && typeof dialog.showModal === 'function') {

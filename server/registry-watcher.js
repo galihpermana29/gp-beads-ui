@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { describeWorkspaces, getLockedWorkspaces } from './access.js';
 import { debug } from './logging.js';
 
 const log = debug('registry-watcher');
@@ -113,6 +114,10 @@ export function findWorkspaceEntry(root_dir) {
  * @returns {Array<{ path: string, database: string, pid: number, version: string }>}
  */
 export function getAvailableWorkspaces() {
+  const locked_workspaces = getLockedWorkspaces();
+  if (locked_workspaces) {
+    return describeWorkspaces(locked_workspaces);
+  }
   const entries = readRegistry();
   const fileWorkspaces = entries.map((entry) => ({
     path: entry.workspace_path,

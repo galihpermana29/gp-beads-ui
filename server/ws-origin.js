@@ -1,8 +1,7 @@
 /**
  * @import { IncomingMessage } from 'node:http'
  */
-
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+import { isAllowedHost } from './access.js';
 
 /**
  * Check that a WebSocket connection was opened by this UI and not by another
@@ -23,9 +22,7 @@ export function isAllowedOrigin(request, is_loopback) {
   }
   try {
     const url = new URL(origin);
-    return (
-      url.host === host && (!is_loopback || LOOPBACK_HOSTS.has(url.hostname))
-    );
+    return url.host === host && isAllowedHost(url.hostname, is_loopback);
   } catch {
     return false;
   }

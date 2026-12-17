@@ -19,10 +19,12 @@ import { createBoardView } from './views/board.js';
 import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
+import { createImageViewer } from './views/image-viewer.js';
 import { createIssueDialog } from './views/issue-dialog.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
 import { createNewIssueDialog } from './views/new-issue-dialog.js';
+import { createSyncStatus } from './views/sync-status.js';
 import { createWorkspacePicker } from './views/workspace-picker.js';
 import { createWsClient } from './ws.js';
 
@@ -279,8 +281,12 @@ export function bootstrap(root_element) {
 
     /**
      * Load available workspaces from server and update state.
+     *
+     * @param {{ restore_saved?: boolean }} [options] - Only the first load goes
+     * back to the saved workspace. Otherwise two browsers with different saved
+     * workspaces would keep switching each other.
      */
-    async function loadWorkspaces() {
+    async function loadWorkspaces({ restore_saved = false } = {}) {
       try {
         const result = await client.send('list-workspaces', {});
         log('workspaces loaded: %o', result);
@@ -306,7 +312,12 @@ export function bootstrap(root_element) {
           // Check if we have a saved preference that differs from current
           const savedWorkspace =
             window.localStorage.getItem('beads-ui.workspace');
-          if (savedWorkspace && current && savedWorkspace !== current.path) {
+          if (
+            restore_saved &&
+            savedWorkspace &&
+            current &&
+            savedWorkspace !== current.path
+          ) {
             // Check if saved workspace is in available list
             const savedExists = available.some(
               (/** @type {{ path: string }} */ ws) => ws.path === savedWorkspace
@@ -338,8 +349,27 @@ export function bootstrap(root_element) {
         void loadWorkspaces();
         // Clear and resubscribe
         void clearAndResubscribe();
+        showToast(
+          `Now showing ${getProjectName(payload.root_dir)}, opened in another browser`,
+          'success',
+          6000
+        );
       }
     });
+
+    /**
+     * Catch up after a lost connection: the server forgot the subscriptions,
+     * and another browser may have opened another workspace.
+     */
+    async function handleReconnect() {
+      const old_path = store.getState().workspace?.current?.path;
+      await loadWorkspaces();
+      const new_path = store.getState().workspace?.current?.path;
+      await clearAndResubscribe();
+      if (old_path && new_path && old_path !== new_path) {
+        showToast(`Now showing ${getProjectName(new_path)}`, 'success', 6000);
+      }
+    }
 
     // --- End workspace management (mounting happens after store is created) ---
 
@@ -356,6 +386,7 @@ export function bootstrap(root_element) {
         } else if (s === 'open' && had_disconnect) {
           had_disconnect = false;
           showToast('Reconnected', 'success', 2200);
+          void handleReconnect();
         }
       };
       client.onConnection(onConn);
@@ -467,8 +498,13 @@ export function bootstrap(root_element) {
     if (workspace_mount) {
       createWorkspacePicker(workspace_mount, store, handleWorkspaceChange);
     }
+    const sync_mount = document.getElementById('sync-status');
+    if (sync_mount) {
+      const sync_status = createSyncStatus(sync_mount);
+      client.on('workspace-changed', () => void sync_status.refresh());
+    }
     // Load workspaces after WebSocket is connected
-    void loadWorkspaces();
+    void loadWorkspaces({ restore_saved: true });
 
     // Global New Issue dialog (UI-106) mounted at root so it is always visible
     const new_issue_dialog = createNewIssueDialog(
@@ -544,6 +580,7 @@ export function bootstrap(root_element) {
     void issues_view.load();
 
     // Dialog for issue details (UI-104)
+    createImageViewer(document.body);
     const dialog = createIssueDialog(detail_mount, store, () => {
       // Close: clear selection and return to current view
       const s = store.getState();

@@ -178,6 +178,8 @@ describe('push stores integration (board view)', () => {
     // Simulate reconnect cycle and server replaying the same snapshot
     client._emitConn('reconnecting');
     client._emitConn('open');
+    // The snapshot answers the new subscription, so it comes after it.
+    await flushStoreNotifications();
     client._trigger('snapshot', {
       type: 'snapshot',
       id: 'tab:board:ready',

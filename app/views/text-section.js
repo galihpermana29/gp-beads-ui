@@ -1,5 +1,13 @@
 import { html, nothing } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
+import {
+  acceptFileDrag,
+  getImageFiles,
+  insertBlock,
+  pickImages,
+  replaceKeepingCursor,
+  uploadImages
+} from '../utils/image-upload.js';
 import { debug } from '../utils/logging.js';
 import { renderMarkdown } from '../utils/markdown.js';
 import { showToast } from '../utils/toast.js';
@@ -11,7 +19,7 @@ import { showToast } from '../utils/toast.js';
 /**
  * An unsaved edit. `base` is the saved text at the moment editing started.
  *
- * @typedef {{ base: string, text: string, preview: boolean, saving: boolean }} Draft
+ * @typedef {{ base: string, text: string, preview: boolean, saving: boolean, uploading: boolean }} Draft
  */
 
 /**
@@ -57,7 +65,8 @@ export function createTextSections({ root, save, render }) {
       base: text,
       text,
       preview: false,
-      saving: false
+      saving: false,
+      uploading: false
     });
     render();
     focusTextarea(spec);
@@ -70,6 +79,50 @@ export function createTextSections({ root, save, render }) {
     /** @type {HTMLTextAreaElement | null} */
     const textarea = root.querySelector(`.${spec.class_name} textarea`);
     textarea?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Upload images and put them in the text at the cursor.
+   *
+   * @param {string} issue_id
+   * @param {SectionSpec} spec
+   * @param {Draft} draft
+   * @param {File[]} files
+   */
+  function addImages(issue_id, spec, draft, files) {
+    void uploadImages(files, issue_id, {
+      key: draft,
+      insert(text) {
+        /** @type {HTMLTextAreaElement | null} */
+        const textarea = root.querySelector(`.${spec.class_name} textarea`);
+        const result = insertBlock(
+          draft.text,
+          textarea?.selectionStart ?? draft.text.length,
+          text
+        );
+        draft.text = result.text;
+        render();
+        textarea?.setSelectionRange(result.cursor, result.cursor);
+      },
+      replace(from, to) {
+        /** @type {HTMLTextAreaElement | null} */
+        const textarea = root.querySelector(`.${spec.class_name} textarea`);
+        const result = replaceKeepingCursor(
+          draft.text,
+          textarea?.selectionStart ?? 0,
+          from,
+          to
+        );
+        draft.text = result.text;
+        render();
+        // Setting the text moves the cursor to the end.
+        textarea?.setSelectionRange(result.cursor, result.cursor);
+      },
+      onBusy(is_busy) {
+        draft.uploading = is_busy;
+        render();
+      }
+    });
   }
 
   /**
@@ -92,7 +145,7 @@ export function createTextSections({ root, save, render }) {
    */
   async function saveEdit(issue_id, spec, draft, saved_text) {
     const key = keyOf(issue_id, spec.field);
-    if (draft.saving) {
+    if (draft.saving || draft.uploading) {
       return;
     }
     if (!isChanged(draft)) {
@@ -181,6 +234,18 @@ export function createTextSections({ root, save, render }) {
       }
     };
     /**
+     * @param {ClipboardEvent | DragEvent} ev
+     */
+    const onFiles = (ev) => {
+      const files = getImageFiles(
+        'clipboardData' in ev ? ev.clipboardData : ev.dataTransfer
+      );
+      if (files) {
+        ev.preventDefault();
+        addImages(issue_id, spec, draft, files);
+      }
+    };
+    /**
      * @param {boolean} preview
      */
     const showTab = (preview) => {
@@ -221,6 +286,9 @@ export function createTextSections({ root, save, render }) {
             rows=${Math.max(6, draft.text.split('\n').length + 1)}
             .value=${live(draft.text)}
             ?disabled=${draft.saving}
+            @paste=${onFiles}
+            @dragover=${acceptFileDrag}
+            @drop=${onFiles}
             @input=${(/** @type {Event} */ ev) => {
               draft.text = /** @type {HTMLTextAreaElement} */ (ev.target).value;
               render();
@@ -230,12 +298,23 @@ export function createTextSections({ root, save, render }) {
         <button
           type="button"
           class="btn primary"
-          ?disabled=${draft.saving}
+          ?disabled=${draft.saving || draft.uploading}
           @click=${onSave}
         >
-          ${draft.saving ? 'Saving…' : 'Save'}
+          ${draft.saving ? 'Saving…' : draft.uploading ? 'Uploading…' : 'Save'}
         </button>
         <button type="button" class="btn" @click=${onCancel}>Cancel</button>
+        ${draft.preview
+          ? nothing
+          : html`<button
+              type="button"
+              class="btn"
+              ?disabled=${draft.saving}
+              @click=${() =>
+                pickImages((files) => addImages(issue_id, spec, draft, files))}
+            >
+              Add image
+            </button>`}
         <span class="text-section__hint muted"
           >${isChanged(draft) ? 'Unsaved changes' : nothing}</span
         >

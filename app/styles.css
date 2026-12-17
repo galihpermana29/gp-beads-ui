@@ -1856,6 +1856,7 @@ html[data-theme='dark'] {
   margin-top: 8px;
 }
 .new-issue__error {
+  grid-column: 1 / -1;
   color: var(--danger, #b00020);
   font-size: 12px;
 }

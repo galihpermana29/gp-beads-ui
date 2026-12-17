@@ -12,6 +12,7 @@ import {
   makeError,
   makeOk
 } from '../app/protocol.js';
+import { getLockedWorkspaces } from './access.js';
 import { getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
@@ -547,6 +548,13 @@ function applyClosedIssuesFilter(spec, items) {
 }
 
 /**
+ * Folder of the workspace that is open right now.
+ */
+export function getCurrentWorkspaceDir() {
+  return CURRENT_WORKSPACE?.root_dir;
+}
+
+/**
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
@@ -698,6 +706,15 @@ export function attachWsServer(http_server, options = {}) {
     setWorkspace
     // v2: list subscription refresh handles updates
   };
+}
+
+/**
+ * `bd show` answers with a list, also for one issue.
+ *
+ * @param {unknown} shown
+ */
+function firstIssue(shown) {
+  return Array.isArray(shown) ? shown[0] : shown;
 }
 
 /**
@@ -907,7 +924,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -955,7 +972,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     // After mutation, refresh active subscriptions once (watcher or timeout)
     try {
       triggerMutationRefreshOnce();
@@ -1005,7 +1022,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1058,7 +1075,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1123,7 +1140,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1222,7 +1239,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1267,7 +1284,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1311,7 +1328,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1355,7 +1372,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
+    ws.send(JSON.stringify(makeOk(req, firstIssue(shown.stdoutJson))));
     try {
       triggerMutationRefreshOnce();
     } catch {
@@ -1564,8 +1581,21 @@ export async function handleMessage(ws, data) {
 
     // Resolve and validate the path
     const resolved = path.resolve(workspace_path);
+    const locked_workspaces = getLockedWorkspaces();
+    if (locked_workspaces && !locked_workspaces.includes(resolved)) {
+      ws.send(
+        JSON.stringify(
+          makeError(
+            req,
+            'forbidden',
+            'This server does not open that workspace'
+          )
+        )
+      );
+      return;
+    }
 
-    // Update workspace (this will rebind watcher, clear registry, broadcast change)
+    // Update workspace (this will rebind watcher, clear registry, tell the others)
     const new_db = resolveWorkspaceDatabase({ cwd: resolved });
     const old_path = CURRENT_WORKSPACE?.db_path || '';
 
@@ -1591,6 +1621,20 @@ export async function handleMessage(ws, data) {
       // Clear existing registry entries
       registry.clear();
       clearDetailCaches();
+
+      // All browsers share the workspace, so the others have to follow. If they
+      // did not, their edits would go to a workspace they do not show.
+      const event = JSON.stringify({
+        id: `evt-${Date.now()}`,
+        ok: true,
+        type: 'workspace-changed',
+        payload: CURRENT_WORKSPACE
+      });
+      for (const client of CURRENT_WSS?.clients ?? []) {
+        if (client !== ws && client.readyState === client.OPEN) {
+          client.send(event);
+        }
+      }
 
       // Schedule refresh of all active list subscriptions
       scheduleListRefresh();
